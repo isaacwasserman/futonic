@@ -6,6 +6,7 @@
 
 import type {
 	ColumnDefinition,
+	IndexDefinition,
 	ServiceDBSchema,
 	TableDefinition,
 } from "./db-schema";
@@ -146,11 +147,19 @@ function buildColumn(
 	column: ColumnDefinition,
 	columnName: string,
 	tables: Record<string, ColumnBuilder>,
+	isKey: boolean,
 ): ColumnBuilder {
 	let builder: ColumnBuilder;
-	if (column.type === "enum") {
-		const values = (column.enumValues ?? []) as [string, ...string[]];
-		builder = d.text(columnName, { enum: values });
+	const enumValues = column.enumValues as [string, ...string[]] | undefined;
+	if (
+		dialect === "mysql" &&
+		isKey &&
+		(column.type === "string" || column.type === "enum")
+	) {
+		// MySQL can't key a TEXT column without a prefix length.
+		builder = d.varchar(columnName, { length: 255, enum: enumValues });
+	} else if (column.type === "enum") {
+		builder = d.text(columnName, { enum: enumValues ?? [] });
 	} else {
 		builder = scalarColumn(dialect, d, column.type, columnName);
 	}
@@ -178,6 +187,43 @@ function buildColumn(
 	}
 
 	return builder;
+}
+
+/** Physical index name, prefixed so it can not collide with another service's. */
+function indexName(
+	prefix: string,
+	tableName: string,
+	index: IndexDefinition,
+): string {
+	if (index.name) return `${prefix}_${index.name}`;
+	const columns = index.columns.map(toSnakeCase).join("_");
+	return `${tableName}_${columns}_${index.unique ? "unique" : "idx"}`;
+}
+
+/** Builds a table's declared indexes in Drizzle's extra-config shape. */
+function buildIndexes(
+	d: AnyBuilders,
+	prefix: string,
+	tableName: string,
+	tableDef: TableDefinition,
+): (table: Record<string, ColumnBuilder>) => ColumnBuilder[] {
+	const indexes = tableDef.indexes ?? [];
+	for (const index of indexes) {
+		for (const column of index.columns) {
+			if (!(column in tableDef.columns)) {
+				throw new Error(
+					`Index on table "${tableName}" references unknown column "${column}"`,
+				);
+			}
+		}
+	}
+	return (table) =>
+		indexes.map((index) => {
+			const builder = index.unique ? d.uniqueIndex : d.index;
+			return builder(indexName(prefix, tableName, index)).on(
+				...index.columns.map((column) => table[column]),
+			);
+		});
 }
 
 const TABLE_CTOR: Record<DrizzleDialect, string> = {
@@ -230,6 +276,9 @@ export function generateDrizzleSchema<
 	for (const [tableName, tableDef] of Object.entries(serviceSchema.tables)) {
 		const def = tableDef as TableDefinition;
 		const columns: Record<string, ColumnBuilder> = {};
+		const indexedColumns = new Set(
+			(def.indexes ?? []).flatMap((index) => index.columns),
+		);
 		for (const [columnName, column] of Object.entries(def.columns)) {
 			// Map key stays the logical (camelCase) name so FK lookups and the
 			// returned table's properties match the schema; the physical SQL name
@@ -240,9 +289,16 @@ export function generateDrizzleSchema<
 				column,
 				toSnakeCase(columnName),
 				byLogicalName,
+				Boolean(column.primaryKey || column.references) ||
+					indexedColumns.has(columnName),
 			);
 		}
-		const table = constructTable(`${prefix}_${def.name}`, columns);
+		const physicalName = `${prefix}_${def.name}`;
+		const table = constructTable(
+			physicalName,
+			columns,
+			buildIndexes(d, prefix, physicalName, def),
+		);
 		byLogicalName[tableName] = table;
 		const capitalized = `${tableName.slice(0, 1).toUpperCase()}${tableName.slice(1)}`;
 		result[`${prefix}${capitalized}`] = table;

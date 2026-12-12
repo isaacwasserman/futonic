@@ -44,6 +44,13 @@ export const ticketingDefinition = defineService({
           details: { type: "string", optional: true },
           status: { type: "enum", enumValues: ["open", "closed"] },
         },
+        // Indexes list column keys in order. SQL name: `ticketing_tickets_status_idx`
+        // (`_unique` when `unique: true`), or `ticketing_${name}` when `name` is set.
+        // On MySQL, keyed string and enum columns are `varchar(255)`, not `text`.
+        indexes: [
+          { columns: ["status"] },
+          { columns: ["title"], unique: true, name: "ticket_title" },
+        ],
       },
     },
   },
@@ -183,7 +190,7 @@ A constructed service exposes `createHandler`, `endpoints`, `router`, and `servi
 
 ### 2. Migrate
 
-`ticketingDrizzleSchema(dialect, drizzle)` returns a Drizzle table set (keyed and SQL-named by the service id) built with the drizzle-orm dialect module you pass. Re-export its tables from the schema file your drizzle-kit config points at, and migrations run against the host database alongside your own tables:
+`ticketingDrizzleSchema(dialect, drizzle)` returns a Drizzle table set (keyed and SQL-named by the service id) built with the drizzle-orm dialect module you pass. Re-export its tables from the schema file your drizzle-kit config points at, and migrations create them — with their declared indexes — against the host database alongside your own tables:
 
 ```ts
 // schema.ts
@@ -193,7 +200,7 @@ import { ticketingDrizzleSchema } from "@acme/ticketing";
 export const { ticketingTickets } = ticketingDrizzleSchema("sqlite", sqliteCore);
 ```
 
-Prefer another migration tool? A service only declares its tables in `dbSchema` — create the matching prefixed tables (`ticketing_tickets`) with whatever tooling you already use. Futonic doesn't impose one.
+Prefer another migration tool? A service only declares its tables in `dbSchema` — create the matching prefixed tables (`ticketing_tickets`) and indexes with whatever tooling you already use. Futonic doesn't impose one.
 
 ### 3. Call it from a client
 
