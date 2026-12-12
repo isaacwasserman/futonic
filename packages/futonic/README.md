@@ -40,6 +40,7 @@ export const ticketingDefinition = defineService({
           id: { type: "string", primaryKey: true },
           title: { type: "string" },
           summary: { type: "string" },
+          estimateHours: { type: "float", optional: true },
           details: { type: "string", optional: true },
           status: { type: "enum", enumValues: ["open", "closed"] },
         },

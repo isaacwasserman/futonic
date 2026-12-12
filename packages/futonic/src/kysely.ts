@@ -25,7 +25,7 @@ import type {
 
 type ScalarColumnType<C extends ColumnDefinition> = C["type"] extends "string"
 	? string
-	: C["type"] extends "integer"
+	: C["type"] extends "integer" | "float"
 		? number
 		: C["type"] extends "boolean"
 			? boolean
