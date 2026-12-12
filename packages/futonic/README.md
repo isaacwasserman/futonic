@@ -63,7 +63,7 @@ export const ticketingDefinition = defineService({
   storage: { enabled: true },
 
   // HTTP endpoints. `defineEndpoint` already carries the service middleware, so
-  // handlers read `ctx.context.serviceCtx` — typed `{ db, config, logger }`,
+  // handlers read `ctx.context.serviceCtx` — typed `{ db, dialect, config, logger }`,
   // plus `storage` for services that declare it.
   endpoints: (defineEndpoint) => ({
     createTicket: defineEndpoint(
@@ -108,11 +108,12 @@ export const ticketingDefinition = defineService({
   }),
 
   // Optional non-HTTP methods. Context-free at the call site; each receives
-  // `{ db, config, logger }` as its second argument.
+  // `{ db, dialect, config, logger }` as its second argument. `dialect` is the
+  // host database's `"pg" | "mysql" | "sqlite"`, for SQL that differs per dialect.
   serviceMethods: (define) => ({
     closeStaleTickets: define(
-      async (input: { olderThanDays: number }, { db, logger }) => {
-        logger.debug("closing stale tickets", input.olderThanDays);
+      async (input: { olderThanDays: number }, { db, dialect, logger }) => {
+        logger.debug("closing stale tickets on", dialect, input.olderThanDays);
         return { closed: 0 };
       },
     ),
