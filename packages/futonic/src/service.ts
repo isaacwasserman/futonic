@@ -87,6 +87,8 @@ export type StorageOf<TStorageDecl> = TStorageDecl extends { enabled: true }
  */
 export type ServiceContext<TConfig, TDb, TStorage = undefined> = {
 	db: TDb;
+	/** The SQL dialect of the host's database, for queries that differ per dialect. */
+	dialect: DatabaseProvider;
 	config: TConfig;
 	logger: Logger;
 } & (TStorage extends FutonicStorage
@@ -117,7 +119,7 @@ type InferEndpointResult<OutputSchema, R> =
 /**
  * A pre-bound `createEndpoint` that spreads the service middleware into every
  * endpoint's `use`, so handlers read `ctx.context.serviceCtx` (typed
- * `{ db, config, logger }`) without wiring middleware per endpoint. The typed
+ * `{ db, dialect, config, logger }`) without wiring middleware per endpoint. The typed
  * `metadata.openapi.security` used per-endpoint comes from better-call itself.
  *
  * Reconstructs better-call's `createEndpoint.create` signature so it can add an
@@ -249,7 +251,7 @@ export type ServiceDefinition<
 	/**
 	 * Define endpoints with the passed `defineEndpoint` helper — a `createEndpoint`
 	 * that already carries the service middleware, so handlers can read
-	 * `ctx.context.serviceCtx` (typed `{ db, config, logger }`, plus `storage`
+	 * `ctx.context.serviceCtx` (typed `{ db, dialect, config, logger }`, plus `storage`
 	 * when declared).
 	 */
 	endpoints: (
@@ -542,6 +544,7 @@ export function createFutonicServiceConstructor<
 
 		const serviceCtx = {
 			db,
+			dialect: provider,
 			config,
 			logger,
 			...(storage ? { storage } : {}),

@@ -116,9 +116,12 @@ function buildService(logger?: Logger) {
 				),
 			}),
 			serviceMethods: (define) => ({
-				whoami: define(async (_input: Record<string, never>, { config }) => ({
-					token: config.token,
-				})),
+				whoami: define(
+					async (_input: Record<string, never>, { config, dialect }) => ({
+						token: config.token,
+						dialect,
+					}),
+				),
 			}),
 		}),
 	);
@@ -145,9 +148,12 @@ test("endpoints are callable in-process and run with context", async () => {
 	expect(logs).toContain("made hi");
 });
 
-test("service methods are bound to the config context", async () => {
+test("service methods are bound to the config and dialect context", async () => {
 	const svc = buildService();
-	expect(await svc.serviceMethods.whoami({})).toEqual({ token: "secret" });
+	expect(await svc.serviceMethods.whoami({})).toEqual({
+		token: "secret",
+		dialect: "sqlite",
+	});
 });
 
 test("a call-time endpoints override re-types the returned endpoints", async () => {
