@@ -11,6 +11,7 @@ const schema = {
 				id: { type: "string", primaryKey: true },
 				title: { type: "string" },
 				details: { type: "string", optional: true },
+				estimateHours: { type: "float", optional: true },
 				status: { type: "enum", enumValues: ["open", "closed"] },
 			},
 		},
@@ -69,6 +70,7 @@ test("generated tables expose their columns", () => {
 	const columns = getTableColumns(tables.svcTickets);
 	expect(Object.keys(columns).sort()).toEqual([
 		"details",
+		"estimateHours",
 		"id",
 		"status",
 		"title",
@@ -115,4 +117,30 @@ test("generateStorageDrizzleSchema builds a storage table per service", () => {
 				.otherStorageObjects,
 		),
 	).toBe("other_storage_objects");
+});
+
+test("float columns map to each dialect's double-precision type", () => {
+	const pg = generateDrizzleSchema({
+		serviceSchema: schema,
+		dialect: "pg",
+		prefix: "svc",
+		drizzle: drizzleFor("pg"),
+	});
+	const mysql = generateDrizzleSchema({
+		serviceSchema: schema,
+		dialect: "mysql",
+		prefix: "svc",
+		drizzle: drizzleFor("mysql"),
+	});
+	const sqlite = generateDrizzleSchema({
+		serviceSchema: schema,
+		dialect: "sqlite",
+		prefix: "svc",
+		drizzle: drizzleFor("sqlite"),
+	});
+	expect(
+		[pg, mysql, sqlite].map((tables) =>
+			getTableColumns(tables.svcTickets).estimateHours?.getSQLType(),
+		),
+	).toEqual(["double precision", "double", "real"]);
 });

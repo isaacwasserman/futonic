@@ -3,6 +3,7 @@ export type ColumnDefinition = {
 	type:
 		| "string"
 		| "integer"
+		| "float"
 		| "boolean"
 		| "timestamp"
 		| "json"

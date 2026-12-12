@@ -91,6 +91,8 @@ function scalarColumn(
 				return d.text(name);
 			case "integer":
 				return d.integer(name);
+			case "float":
+				return d.doublePrecision(name);
 			case "boolean":
 				return d.boolean(name);
 			case "timestamp":
@@ -107,6 +109,8 @@ function scalarColumn(
 				return d.text(name);
 			case "integer":
 				return d.int(name);
+			case "float":
+				return d.double(name);
 			case "boolean":
 				return d.boolean(name);
 			case "timestamp":
@@ -122,6 +126,8 @@ function scalarColumn(
 			return d.text(name);
 		case "integer":
 			return d.integer(name);
+		case "float":
+			return d.real(name);
 		case "boolean":
 			return d.integer(name, { mode: "boolean" });
 		case "timestamp":
