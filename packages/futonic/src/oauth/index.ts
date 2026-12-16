@@ -344,7 +344,16 @@ export function oauthServer<
 				},
 				pkce: { required: () => true },
 				responseTypes: ["code"],
-				scopes: ["openid", "offline_access"],
+				// Clients send the resource scopes in registration, as the challenge and metadata advertise them.
+				scopes: [
+					...new Set([
+						"openid",
+						"offline_access",
+						...Object.values(options.resources).flatMap(
+							(resource) => resource.scopes ?? [],
+						),
+					]),
+				],
 				rotateRefreshToken: true,
 				issueRefreshToken: async (_ctx, client) =>
 					client.grantTypeAllowed("refresh_token"),

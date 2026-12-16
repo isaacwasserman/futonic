@@ -489,3 +489,26 @@ test("settings that return null keep the server off", async () => {
 	);
 	expect(metadata.status).toBe(404);
 });
+
+test("a client can register with the resource scopes it was told about", async () => {
+	const { handler } = setup();
+	const response = await handler.handle(
+		new Request(`${BASE}/oauth/reg`, {
+			method: "POST",
+			headers: { "content-type": "application/json" },
+			body: JSON.stringify({
+				client_name: "Scoped",
+				redirect_uris: [REDIRECT],
+				token_endpoint_auth_method: "none",
+				scope: "read",
+			}),
+		}),
+	);
+	expect(response.status).toBe(201);
+	const metadata = await handler.handle(
+		new Request(
+			`${ORIGIN}/.well-known/oauth-authorization-server/api/svc/oauth`,
+		),
+	);
+	expect((await metadata.json()).scopes_supported).toContain("read");
+});
