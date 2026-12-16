@@ -53,8 +53,12 @@ export type OAuthServerOptions<
 > = {
 	/** Protected resources, keyed by their path under the service mount (for example `/mcp`). */
 	resources: TResources;
-	/** Reads the host's settings from the service's validated config. */
-	settings: (config: TConfig) => OAuthServerSettings;
+	/**
+	 * Reads the host's settings from the service's validated config. Return
+	 * null to keep the server off: it then serves no routes, and `authorize`
+	 * throws 404.
+	 */
+	settings: (config: TConfig) => OAuthServerSettings | null;
 };
 
 export type OAuthAuthorization = {
@@ -225,6 +229,15 @@ export function oauthServer<
 		tables: OAUTH_TABLES,
 		setup: (runtime) => {
 			const settings = options.settings(runtime.config);
+			if (!settings) {
+				return {
+					api: {
+						authorize: async () => {
+							throw new APIError("NOT_FOUND");
+						},
+					},
+				};
+			}
 			const { identity, baseUrl } = runtime;
 			if (!baseUrl) {
 				throw new Error(

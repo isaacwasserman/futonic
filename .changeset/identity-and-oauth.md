@@ -8,7 +8,7 @@ A service declares one `access(identity, config)` rule in `defineService`. Endpo
 
 Add service extensions: `extensions: (use) => [use(extension)]` in `defineService`. `use` binds each extension to the service's config type. Extensions add tables, routes, and an API on `ctx.context.serviceCtx.extensions` and `service.extensions`.
 
-Add `oauthServer()` (`futonic/oauth`, Node only): the service becomes an OAuth authorization server for external clients, with dynamic client registration, PKCE, resource-bound opaque tokens stored as hashes, refresh token rotation, a consent page, and encrypted identity state. A protected resource is an ordinary endpoint that calls `oauth.authorize(request, path, scopes?)`.
+Add `oauthServer()` (`futonic/oauth`, Node only): the service becomes an OAuth authorization server for external clients, with dynamic client registration, PKCE, resource-bound opaque tokens stored as hashes, refresh token rotation, a consent page, and encrypted identity state. A protected resource is an ordinary endpoint that calls `oauth.authorize(request, path, scopes?)`. When `settings` returns `null`, the server is off.
 
 The host gives the public mount URL once as the `baseUrl` constructor option. `createHandler()` takes its path as the default `basePath`, and storage and `oauthServer` use it for absolute URLs. `storage.baseUrl` is optional.
 

@@ -450,3 +450,42 @@ test("oauthServer needs an identity provider with refresh", () => {
 		}),
 	).toThrow(/refresh\(\)/);
 });
+
+test("settings that return null keep the server off", async () => {
+	const off = defineService({
+		id: "off",
+		dbSchema: { tables: {} },
+		configSchema: type({}),
+		identity: { enabled: true },
+		extensions: (use) => [
+			use(oauthServer({ resources: { "/mcp": {} }, settings: () => null })),
+		],
+		endpoints: (defineEndpoint) => ({
+			mcp: defineEndpoint(
+				"/mcp",
+				{ method: "POST", disableBody: true, requireRequest: true },
+				async (ctx) => {
+					await ctx.context.serviceCtx.extensions.oauth.authorize(
+						ctx.request,
+						"/mcp",
+					);
+					return Response.json({});
+				},
+			),
+		}),
+	});
+	const handler = createFutonicServiceConstructor(off)({
+		config: {},
+		database: { connection: createSqliteConnection(), provider: "sqlite" },
+		baseUrl: BASE,
+		identity: session({ identify: async () => null, signInUrl: "/login" }),
+	}).createHandler({ openApi: false });
+	const mcp = await handler.handle(
+		new Request(`${BASE}/mcp`, { method: "POST" }),
+	);
+	expect(mcp.status).toBe(404);
+	const metadata = await handler.handle(
+		new Request(`${BASE}/.well-known/oauth-authorization-server/api/svc/oauth`),
+	);
+	expect(metadata.status).toBe(404);
+});
