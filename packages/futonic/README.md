@@ -26,6 +26,15 @@ A **service developer** builds a service as its own package (e.g. `@acme/ticketi
 // @acme/ticketing/src/service.ts
 import { type } from "arktype";
 import { createFutonicServiceConstructor, defineService } from "futonic";
+import { oauthServer } from "futonic/oauth";
+
+// Host-supplied config, validated once at construction (any Standard Schema).
+const configSchema = type({
+  apiKey: "string",
+  publicUrl: "string",
+  oauthSecret: "string",
+  "admins?": "string[]",
+});
 
 export const ticketingDefinition = defineService({
   // Lowercase-letters-only id. Used to prefix table names (`ticketing_tickets`).
@@ -55,16 +64,33 @@ export const ticketingDefinition = defineService({
     },
   },
 
-  // Host-supplied config, validated once at construction (any Standard Schema).
-  configSchema: type({ apiKey: "string" }),
+  configSchema,
 
   // Opt into blob storage. Surfaces a typed `ctx.storage`, scoped to this
   // service's own key namespace. Defaults to off.
   storage: { enabled: true },
 
+  // Opt into identity. Endpoints get `ctx.identity()`, and the host must pass
+  // an identity provider. The host says who the user is; the service decides access.
+  identity: { enabled: true },
+
+  // Optional: be an OAuth server for external clients (for example MCP clients).
+  // See "Let external clients sign in" below.
+  extensions: [
+    oauthServer<typeof configSchema.infer>({
+      resources: { "/mcp": { name: "Ticketing MCP", scopes: ["tickets"] } },
+      access: (identity, config) =>
+        config.admins?.includes(identity.subject) ?? true,
+      settings: (config) => ({
+        baseUrl: config.publicUrl,
+        secret: config.oauthSecret,
+      }),
+    }),
+  ],
+
   // HTTP endpoints. `defineEndpoint` already carries the service middleware, so
   // handlers read `ctx.context.serviceCtx` — typed `{ db, dialect, config, logger }`,
-  // plus `storage` for services that declare it.
+  // plus `storage` and `identity` for services that declare them.
   endpoints: (defineEndpoint) => ({
     createTicket: defineEndpoint(
       "/tickets",
@@ -88,7 +114,9 @@ export const ticketingDefinition = defineService({
       },
     ),
     listTickets: defineEndpoint("/tickets", { method: "GET" }, async (ctx) => {
-      const { db } = ctx.context.serviceCtx;
+      const { db, identity } = ctx.context.serviceCtx;
+      // Asks the host once per request, and only when the endpoint calls it.
+      if (!(await identity())) throw ctx.error("UNAUTHORIZED");
       return { items: await db.selectFrom("tickets").selectAll().execute() };
     }),
     // `storage` is a files-sdk `Files` instance; keys are namespaced by service
@@ -166,11 +194,19 @@ Construct the service with your config and the shared database connection, then 
 
 ```ts
 import Database from "better-sqlite3";
+import { betterAuth } from "futonic/identity";
 import { createTicketingService } from "@acme/ticketing";
+import { auth } from "./auth"; // the host's better-auth instance
 
 const ticketing = createTicketingService({
-  config: { apiKey: process.env.TICKETING_KEY! },
+  config: {
+    apiKey: process.env.TICKETING_KEY!,
+    publicUrl: "https://app.example.com/api/ticketing",
+    oauthSecret: process.env.TICKETING_OAUTH_SECRET!, // 32+ characters
+  },
   database: { connection: new Database("app.db"), provider: "sqlite" },
+  // Who the user is. See "Know who the user is" for other auth libraries.
+  identity: betterAuth(auth, { signInUrl: "/login" }),
   // logger?: defaults to `console`, prefixed with the service id.
   // storage?: only for services that declare it. Omit `provider` to store blobs
   // in the connection above. `signingKey`/`baseUrl` are required whenever the
@@ -187,7 +223,7 @@ const handler = ticketing.createHandler({ basePath: "/api/ticketing" });
 export const route = (req: Request) => handler.handle(req);
 ```
 
-A constructed service exposes `createHandler`, `endpoints`, `router`, and `serviceMethods`. An OpenAPI reference is served at `/reference` by default; pass `openApi` to override the document's `info`, `servers`, `path`, `theme`, or `securitySchemes`/`security`, or `openApi: false` to disable it.
+A constructed service exposes `createHandler`, `endpoints`, `router`, `serviceMethods`, and `extensions`. An OpenAPI reference is served at `/reference` by default; pass `openApi` to override the document's `info`, `servers`, `path`, `theme`, or `securitySchemes`/`security`, or `openApi: false` to disable it.
 
 ### 2. Migrate
 
@@ -198,7 +234,8 @@ A constructed service exposes `createHandler`, `endpoints`, `router`, and `servi
 import * as sqliteCore from "drizzle-orm/sqlite-core";
 import { ticketingDrizzleSchema } from "@acme/ticketing";
 
-export const { ticketingTickets } = ticketingDrizzleSchema("sqlite", sqliteCore);
+export const { ticketingTickets, ticketingOauthRecords, ticketingOauthIdentities } =
+  ticketingDrizzleSchema("sqlite", sqliteCore);
 ```
 
 Prefer another migration tool? A service only declares its tables in `dbSchema` — create the matching prefixed tables (`ticketing_tickets`) and indexes with whatever tooling you already use. Futonic doesn't impose one.
@@ -287,6 +324,54 @@ export const { ticketingTickets, ticketingStorageObjects } =
   ticketingDrizzleSchema("sqlite", sqliteCore);
 ```
 
+### Know who the user is
+
+A service with `identity: { enabled: true }` never reads an auth library. The host passes an `IdentityProvider`, and endpoints call `ctx.context.serviceCtx.identity()`, which gives `{ subject, email?, name?, claims } | null`. The service then decides access itself. `createHandler` also mounts `GET /signin?returnTo=…`, which sends the browser to the host's sign-in page (only a same-origin `returnTo` is kept).
+
+Pick the adapter that matches the host's auth:
+
+```ts
+import { betterAuth, session } from "futonic/identity";
+import { oidc } from "futonic/oidc"; // needs `oauth4webapi`
+
+// better-auth in the same process.
+betterAuth(auth, { signInUrl: "/login" });
+
+// Any other in-process auth (Clerk, NextAuth, custom).
+const toIdentity = (user: User | null) =>
+  user ? { subject: user.id, email: user.email, claims: user } : null;
+session({
+  identify: async (request) => toIdentity(await getUser(request)),
+  refresh: async (subject) => toIdentity(await findUser(subject)), // null when removed
+  signInUrl: "/login",
+});
+
+// A remote OpenID Connect host. Mounts `/auth/callback` and keeps an encrypted session cookie.
+oidc({
+  issuer: "https://id.example.com",
+  clientId: "ticketing",
+  clientSecret: process.env.OIDC_CLIENT_SECRET!,
+  baseUrl: "https://app.example.com/api/ticketing",
+  secret: process.env.TICKETING_COOKIE_SECRET!, // 32+ characters
+});
+```
+
+### Let external clients sign in
+
+`oauthServer()` from `futonic/oauth` makes the service its own OAuth 2.1 authorization server for clients such as MCP clients, while the host stays the identity provider. It needs `oidc-provider` and `fetch-to-node`, and it runs on Node only.
+
+Under the service's base path it serves `/oauth/*` (dynamic client registration, PKCE S256, resource indicators, refresh token rotation, revocation) and `/.well-known/oauth-protected-resource/<resource>`. Sign-in goes to the host through the identity provider, then the user sees a consent page on each authorization. `access` runs at authorization and again at each refresh, after the provider's `refresh(subject)`, so a removed user loses access within one access-token lifetime. Access tokens are opaque, bound to the resource URL, and stored only as hashes in the service's `oauth_records` table.
+
+Check the bearer token of a request to a protected resource with `authenticate`:
+
+```ts
+const result = await ticketing.extensions.oauth.authenticate(request, "/mcp");
+if (!result.ok) return result.response; // 401 with the WWW-Authenticate challenge
+result.identity; // who the token was issued to
+```
+
+Some clients look for metadata at the root of the host, outside the base path (`/.well-known/oauth-authorization-server/api/ticketing/oauth` and `/.well-known/oauth-protected-resource/api/ticketing/mcp`). Send those paths to the same handler, and it answers them.
+
 ### Return any web-standard response
 
 Endpoints aren't limited to JSON. Serve full HTML pages for embedded UIs, server-sent event streams for real-time updates, file downloads, redirects — whatever `Response` supports. Build an entire admin dashboard that lives inside the host app.
@@ -303,9 +388,12 @@ Futonic works with whatever database the host already runs — pass the driver c
 
 | Import | Exports you'll use | Browser-safe |
 | --- | --- | --- |
-| `futonic` | `createFutonicServiceConstructor`, `defineService`, `generateServiceDrizzleSchema`, db-schema types, and storage types (`FutonicStorage`, `FutonicStorageAdapter`) | No |
+| `futonic` | `createFutonicServiceConstructor`, `defineService`, `generateServiceDrizzleSchema`, db-schema types, storage types (`FutonicStorage`, `FutonicStorageAdapter`), and identity types (`Identity`, `IdentityProvider`) | No |
 | `futonic/client` | `createClient`, `ClientOptions` | Yes |
 | `futonic/drizzle` | `generateDrizzleSchema`, `generateStorageDrizzleSchema`, `storageTableName`, `DrizzleDialect`, and Drizzle types | No |
+| `futonic/identity` | `betterAuth`, `session` | No |
+| `futonic/oidc` | `oidc` (needs `oauth4webapi`) | No |
+| `futonic/oauth` | `oauthServer` (needs `oidc-provider` and `fetch-to-node`; Node only) | No |
 
 ## License
 

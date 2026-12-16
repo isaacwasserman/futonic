@@ -23,6 +23,18 @@
       "import": "./dist/drizzle.js",
       "types": "./dist/drizzle.d.ts"
     },
+    "./identity": {
+      "import": "./dist/adapters/index.js",
+      "types": "./dist/adapters/index.d.ts"
+    },
+    "./oidc": {
+      "import": "./dist/adapters/oidc.js",
+      "types": "./dist/adapters/oidc.d.ts"
+    },
+    "./oauth": {
+      "import": "./dist/oauth/index.js",
+      "types": "./dist/oauth/index.d.ts"
+    },
     "./s3": {
       "import": "./dist/storage/s3.js",
       "types": "./dist/storage/s3.d.ts"
@@ -53,13 +65,17 @@
     "@biomejs/biome": "^1.9.4",
     "@types/better-sqlite3": "^7.6.13",
     "@types/bun": "latest",
+    "@types/oidc-provider": "^9.16.1",
     "@typescript/native-preview": "^7.0.0-dev.20260707.2",
     "arktype": "^2.2.3",
     "better-call": "^2.0.5",
     "better-sqlite3": "^11.0.0",
     "bun-types": "^1.3.14",
     "drizzle-orm": "^0.45.2",
+    "fetch-to-node": "^2.1.0",
     "kysely": "^0.29.3",
+    "oauth4webapi": "^3.8.9",
+    "oidc-provider": "^9.16.1",
     "typescript": "^5.7.0",
     "zod": "^4.0.0"
   },
@@ -70,7 +86,10 @@
     "@aws-sdk/s3-request-presigner": ">=3.0.0",
     "better-call": ">=2.0.0",
     "better-sqlite3": ">=9.0.0",
-    "kysely": ">=0.29.0"
+    "fetch-to-node": ">=2.0.0",
+    "kysely": ">=0.29.0",
+    "oauth4webapi": ">=3.0.0",
+    "oidc-provider": ">=9.0.0"
   },
   "peerDependenciesMeta": {
     "@aws-sdk/client-s3": {
@@ -95,6 +114,15 @@
       "optional": true
     },
     "better-sqlite3": {
+      "optional": true
+    },
+    "fetch-to-node": {
+      "optional": true
+    },
+    "oauth4webapi": {
+      "optional": true
+    },
+    "oidc-provider": {
       "optional": true
     }
   },

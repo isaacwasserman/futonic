@@ -18,7 +18,7 @@ import {
 	createRouter,
 } from "better-call";
 import { Files } from "files-sdk";
-import type { ServiceDBSchema } from "./db-schema";
+import type { ServiceDBSchema, TableDefinition } from "./db-schema";
 import {
 	type DrizzleBuilders,
 	type DrizzleDialect,
@@ -28,6 +28,18 @@ import {
 	generateStorageDrizzleSchema,
 	storageTableName,
 } from "./drizzle";
+import type {
+	AnyServiceExtension,
+	ExtensionApis,
+	ExtensionRoute,
+	ExtensionTables,
+} from "./extension";
+import {
+	type Identity,
+	type IdentityOptions,
+	type IdentityProvider,
+	sameOriginUrl,
+} from "./identity";
 import {
 	type DatabaseConnection,
 	type DatabaseProvider,
@@ -81,11 +93,22 @@ export type StorageOf<TStorageDecl> = TStorageDecl extends { enabled: true }
 	? FutonicStorage
 	: undefined;
 
+/** `true` when a service declares `identity: { enabled: true }`. */
+export type IdentityOf<TIdentityDecl> = TIdentityDecl extends { enabled: true }
+	? true
+	: false;
+
 /**
  * The context handed to every endpoint and service method. `storage` is present
- * only when the service enables it (see {@link StorageOf}).
+ * only when the service enables it (see {@link StorageOf}); `identity` only on
+ * endpoints of a service that enables it.
  */
-export type ServiceContext<TConfig, TDb, TStorage = undefined> = {
+export type ServiceContext<
+	TConfig,
+	TDb,
+	TStorage = undefined,
+	TIdentity = false,
+> = {
 	db: TDb;
 	/** The SQL dialect of the host's database, for queries that differ per dialect. */
 	dialect: DatabaseProvider;
@@ -93,21 +116,66 @@ export type ServiceContext<TConfig, TDb, TStorage = undefined> = {
 	logger: Logger;
 } & (TStorage extends FutonicStorage
 	? { storage: TStorage }
-	: Record<never, never>);
+	: Record<never, never>) &
+	(TIdentity extends true
+		? {
+				/** Who sent the request. Asks the host once per request, on first call. */
+				identity: () => Promise<Identity | null>;
+			}
+		: Record<never, never>);
 
 /** The better-call middleware type that carries the service context. */
-export type ServiceMiddleware<TConfig, TDb, TStorage = undefined> = Middleware<
+export type ServiceMiddleware<
+	TConfig,
+	TDb,
+	TStorage = undefined,
+	TIdentity = false,
+> = Middleware<
 	// biome-ignore lint/suspicious/noExplicitAny: matches better-call's own middleware handler signature
 	(inputCtx: Record<string, any>) => Promise<{
-		serviceCtx: ServiceContext<TConfig, TDb, TStorage>;
+		serviceCtx: ServiceContext<TConfig, TDb, TStorage, TIdentity>;
 	}>
 >;
 
+/** The request an endpoint was called with; in-process calls may carry only headers. */
+function requestOf(ctx: {
+	request?: unknown;
+	headers?: unknown;
+}): Request | null {
+	if (ctx.request instanceof Request) return ctx.request;
+	if (!ctx.headers) return null;
+	return new Request("http://futonic.internal/", {
+		headers: new Headers(ctx.headers as HeadersInit),
+	});
+}
+
 /** Builds the middleware instance that injects the resolved service context. */
-function createServiceMiddleware<TConfig, TDb, TStorage>(
+function createServiceMiddleware<TConfig, TDb, TStorage, TIdentity>(
 	serviceCtx: ServiceContext<TConfig, TDb, TStorage>,
-): ServiceMiddleware<TConfig, TDb, TStorage> {
-	return createMiddleware(async () => ({ serviceCtx }));
+	identity: IdentityProvider | undefined,
+): ServiceMiddleware<TConfig, TDb, TStorage, TIdentity> {
+	if (!identity) {
+		return createMiddleware(async () => ({ serviceCtx })) as ServiceMiddleware<
+			TConfig,
+			TDb,
+			TStorage,
+			TIdentity
+		>;
+	}
+	return createMiddleware(async (ctx) => {
+		const request = requestOf(ctx);
+		let resolved: Promise<Identity | null> | undefined;
+		const resolveIdentity = () => {
+			resolved ??= request ? identity.identify(request) : Promise.resolve(null);
+			return resolved;
+		};
+		return {
+			serviceCtx: {
+				...serviceCtx,
+				identity: resolveIdentity,
+			} as ServiceContext<TConfig, TDb, TStorage, TIdentity>,
+		};
+	});
 }
 
 /** Resolves the handler's return / endpoint result type from an optional output schema. */
@@ -127,7 +195,12 @@ type InferEndpointResult<OutputSchema, R> =
  * must match (checked at compile time only) and which is emitted as the `200`
  * response schema in the OpenAPI document.
  */
-export type DefineEndpoint<TConfig, TDb, TStorage = undefined> = <
+export type DefineEndpoint<
+	TConfig,
+	TDb,
+	TStorage = undefined,
+	TIdentity = false,
+> = <
 	Path extends string,
 	Method extends HTTPMethod | HTTPMethod[] | "*",
 	BodySchema extends object | undefined = undefined,
@@ -170,10 +243,10 @@ export type DefineEndpoint<TConfig, TDb, TStorage = undefined> = <
 			Method,
 			BodySchema,
 			QuerySchema,
-			[ServiceMiddleware<TConfig, TDb, TStorage>],
+			[ServiceMiddleware<TConfig, TDb, TStorage, TIdentity>],
 			ReqHeaders,
 			ReqRequest,
-			{ serviceCtx: ServiceContext<TConfig, TDb, TStorage> },
+			{ serviceCtx: ServiceContext<TConfig, TDb, TStorage, TIdentity> },
 			Meta
 		>,
 	) => Promise<InferEndpointResult<OutputSchema, R>>,
@@ -182,7 +255,7 @@ export type DefineEndpoint<TConfig, TDb, TStorage = undefined> = <
 	Method,
 	ResolveBodyInput<BodySchema, Meta>,
 	ResolveQueryInput<QuerySchema, Meta>,
-	[ServiceMiddleware<TConfig, TDb, TStorage>],
+	[ServiceMiddleware<TConfig, TDb, TStorage, TIdentity>],
 	Awaited<InferEndpointResult<OutputSchema, R>>,
 	ResolveMetaInput<Meta>,
 	ResolveErrorInput<ErrorSchema, Meta>
@@ -237,6 +310,8 @@ export type ServiceDefinition<
 	TServiceMethods extends Record<string, AnyServiceMethodImpl>,
 	TServiceId extends string,
 	TStorageDecl extends FutonicStorageOptions | undefined = { enabled: false },
+	TIdentityDecl extends IdentityOptions | undefined = { enabled: false },
+	TExtensions extends readonly AnyServiceExtension[] = [],
 	TConfig = StandardSchemaV1.InferOutput<TConfigSchema>,
 > = {
 	id: TServiceId;
@@ -249,6 +324,13 @@ export type ServiceDefinition<
 	 */
 	storage?: TStorageDecl;
 	/**
+	 * Opt into identity with `{ enabled: true }`: endpoints get
+	 * `ctx.identity()`, and the host must pass an `IdentityProvider`.
+	 */
+	identity?: TIdentityDecl;
+	/** Add-ons such as `oauthServer()`. They need `identity: { enabled: true }`. */
+	extensions?: TExtensions;
+	/**
 	 * Define endpoints with the passed `defineEndpoint` helper — a `createEndpoint`
 	 * that already carries the service middleware, so handlers can read
 	 * `ctx.context.serviceCtx` (typed `{ db, dialect, config, logger }`, plus `storage`
@@ -258,7 +340,8 @@ export type ServiceDefinition<
 		defineEndpoint: DefineEndpoint<
 			TConfig,
 			KyselyFromServiceDBSchema<TDBSchema>,
-			StorageOf<TStorageDecl>
+			StorageOf<TStorageDecl>,
+			IdentityOf<TIdentityDecl>
 		>,
 	) => TEndpoints;
 	/**
@@ -287,11 +370,15 @@ export type ServiceBlueprint<
 	TServiceMethods extends Record<string, AnyServiceMethodImpl>,
 	TServiceId extends string,
 	TStorageDecl extends FutonicStorageOptions | undefined = { enabled: false },
+	TIdentityDecl extends IdentityOptions | undefined = { enabled: false },
+	TExtensions extends readonly AnyServiceExtension[] = [],
 > = {
 	id: TServiceId;
 	dbSchema: TDBSchema;
 	configSchema: TConfigSchema;
 	storage?: TStorageDecl;
+	identity?: TIdentityDecl;
+	extensions?: TExtensions;
 	endpoints: (defineEndpoint: never) => TEndpoints;
 	serviceMethods?: (define: never) => TServiceMethods;
 };
@@ -305,6 +392,29 @@ function stripBasePath(request: Request, basePath: string): Request {
 	}
 	url.pathname = url.pathname.slice(basePath.length) || "/";
 	return new Request(url, request);
+}
+
+/** The service's tables plus every extension's tables; refuses duplicate keys or names. */
+function withExtensionTables(
+	dbSchema: ServiceDBSchema,
+	extensions: readonly AnyServiceExtension[] | undefined,
+): ServiceDBSchema {
+	const tables: Record<string, TableDefinition> = { ...dbSchema.tables };
+	const names = new Set(Object.values(tables).map((table) => table.name));
+	for (const extension of extensions ?? []) {
+		for (const [key, table] of Object.entries(
+			(extension.tables ?? {}) as Record<string, TableDefinition>,
+		)) {
+			if (key in tables || names.has(table.name)) {
+				throw new Error(
+					`Extension "${extension.name}" adds table "${key}" (${table.name}), which the service already has.`,
+				);
+			}
+			tables[key] = table;
+			names.add(table.name);
+		}
+	}
+	return { tables };
 }
 
 /** Validates the static definition once, up front. */
@@ -354,6 +464,7 @@ export type FutonicService<
 		string,
 		never
 	>,
+	TExtensionApis = Record<never, never>,
 > = {
 	/** Builds a configured HTTP handler. */
 	createHandler: (options: HandlerOptions) => FutonicHandler;
@@ -366,6 +477,8 @@ export type FutonicService<
 	router: Router;
 	/** Non-HTTP methods, resolved to context-free functions. */
 	serviceMethods: ResolveServiceMethods<TServiceMethods>;
+	/** Each extension's API, under the extension's name. */
+	extensions: TExtensionApis;
 };
 
 /**
@@ -391,18 +504,32 @@ export type StorageOptions = {
 	baseUrl?: string;
 };
 
-export type FutonicServiceConstructor<
-	TConfig,
-	TEndpoints extends Record<string, Endpoint>,
-	TServiceMethods extends Record<string, AnyServiceMethodImpl>,
-> = <
-	TEndpointsOverride extends Record<string, Endpoint> = TEndpoints,
->(options: {
+/** What the host passes to a service constructor. */
+export type ServiceOptions<TConfig, TIdentityDecl = { enabled: false }> = {
 	config: TConfig;
 	database: { connection: DatabaseConnection; provider: DatabaseProvider };
 	storage?: StorageOptions;
 	logger?: Logger;
-}) => FutonicService<TEndpointsOverride, TServiceMethods>;
+} & (IdentityOf<TIdentityDecl> extends true
+	? {
+			/** Tells the service who the user is (for example `betterAuth(auth, ...)`). */
+			identity: IdentityProvider;
+		}
+	: { identity?: undefined });
+
+export type FutonicServiceConstructor<
+	TConfig,
+	TEndpoints extends Record<string, Endpoint>,
+	TServiceMethods extends Record<string, AnyServiceMethodImpl>,
+	TIdentityDecl = { enabled: false },
+	TExtensions extends readonly AnyServiceExtension[] = [],
+> = <TEndpointsOverride extends Record<string, Endpoint> = TEndpoints>(
+	options: ServiceOptions<TConfig, TIdentityDecl>,
+) => FutonicService<
+	TEndpointsOverride,
+	TServiceMethods,
+	ExtensionApis<TExtensions>
+>;
 
 /**
  * Identity helper that captures a service definition's types so the same
@@ -424,6 +551,10 @@ export function defineService<
 	const TStorageDecl extends FutonicStorageOptions | undefined = {
 		enabled: false;
 	},
+	const TIdentityDecl extends IdentityOptions | undefined = {
+		enabled: false;
+	},
+	const TExtensions extends readonly AnyServiceExtension[] = [],
 >(
 	definition: ServiceDefinition<
 		TDBSchema,
@@ -431,7 +562,9 @@ export function defineService<
 		TEndpoints,
 		TServiceMethods,
 		TServiceId,
-		TStorageDecl
+		TStorageDecl,
+		TIdentityDecl,
+		TExtensions
 	>,
 ): ServiceBlueprint<
 	TDBSchema,
@@ -439,7 +572,9 @@ export function defineService<
 	TEndpoints,
 	TServiceMethods,
 	TServiceId,
-	TStorageDecl
+	TStorageDecl,
+	TIdentityDecl,
+	TExtensions
 > {
 	return definition;
 }
@@ -457,6 +592,8 @@ export function createFutonicServiceConstructor<
 	>,
 	TServiceId extends string = string,
 	TStorageDecl extends FutonicStorageOptions | undefined = { enabled: false },
+	TIdentityDecl extends IdentityOptions | undefined = { enabled: false },
+	TExtensions extends readonly AnyServiceExtension[] = [],
 	TConfig = StandardSchemaV1.InferOutput<TConfigSchema>,
 >(
 	definition: ServiceBlueprint<
@@ -465,10 +602,27 @@ export function createFutonicServiceConstructor<
 		TEndpoints,
 		TServiceMethods,
 		TServiceId,
-		TStorageDecl
+		TStorageDecl,
+		TIdentityDecl,
+		TExtensions
 	>,
-): FutonicServiceConstructor<TConfig, TEndpoints, TServiceMethods> {
-	validateDefinition(definition.id, definition.dbSchema);
+): FutonicServiceConstructor<
+	TConfig,
+	TEndpoints,
+	TServiceMethods,
+	TIdentityDecl,
+	TExtensions
+> {
+	const extensions = definition.extensions ?? [];
+	validateDefinition(
+		definition.id,
+		withExtensionTables(definition.dbSchema, extensions),
+	);
+	if (extensions.length > 0 && !definition.identity?.enabled) {
+		throw new Error(
+			`Service "${definition.id}" uses extensions, which need identity: { enabled: true }.`,
+		);
+	}
 
 	// Recover the erased builder params to invoke the callbacks.
 	const authored = definition as unknown as ServiceDefinition<
@@ -478,17 +632,18 @@ export function createFutonicServiceConstructor<
 		TServiceMethods,
 		TServiceId,
 		TStorageDecl,
+		TIdentityDecl,
+		TExtensions,
 		TConfig
 	>;
 
-	return <
-		TEndpointsOverride extends Record<string, Endpoint> = TEndpoints,
-	>(options: {
-		config: TConfig;
-		database: { connection: DatabaseConnection; provider: DatabaseProvider };
-		storage?: StorageOptions;
-		logger?: Logger;
-	}): FutonicService<TEndpointsOverride, TServiceMethods> => {
+	return <TEndpointsOverride extends Record<string, Endpoint> = TEndpoints>(
+		options: ServiceOptions<TConfig, TIdentityDecl>,
+	): FutonicService<
+		TEndpointsOverride,
+		TServiceMethods,
+		ExtensionApis<TExtensions>
+	> => {
 		const { connection, provider } = options.database;
 
 		const configResult = authored.configSchema["~standard"].validate(
@@ -510,6 +665,15 @@ export function createFutonicServiceConstructor<
 
 		const db = createKysely<TDBSchema>(connection, provider, definition.id);
 		const logger = options.logger ?? createDefaultLogger(definition.id);
+
+		const identity: IdentityProvider | undefined = authored.identity?.enabled
+			? options.identity
+			: undefined;
+		if (authored.identity?.enabled && !identity) {
+			throw new Error(
+				`Service "${definition.id}" uses identity; pass an IdentityProvider as the identity option.`,
+			);
+		}
 
 		let storage: FutonicStorage | undefined;
 		let transferRoute: TransferRoute | undefined;
@@ -555,7 +719,7 @@ export function createFutonicServiceConstructor<
 		>;
 
 		const baseDefineEndpoint = createEndpoint.create({
-			use: [createServiceMiddleware(serviceCtx)],
+			use: [createServiceMiddleware(serviceCtx, identity)],
 		});
 		// better-call rebuilds its runtime options from a fixed key set, dropping
 		// unknown ones — so relocate `output` onto `metadata` (which it preserves)
@@ -577,9 +741,25 @@ export function createFutonicServiceConstructor<
 		}) as DefineEndpoint<
 			TConfig,
 			KyselyFromServiceDBSchema<TDBSchema>,
-			StorageOf<TStorageDecl>
+			StorageOf<TStorageDecl>,
+			IdentityOf<TIdentityDecl>
 		>;
 		const endpoints = authored.endpoints(defineEndpoint);
+
+		const extensionInstances = extensions.map((extension) => ({
+			name: extension.name,
+			instance: extension.setup({
+				serviceId: definition.id,
+				config,
+				db,
+				dialect: provider,
+				identity: identity as IdentityProvider,
+				logger,
+			}),
+		}));
+		const extensionApis = Object.fromEntries(
+			extensionInstances.map(({ name, instance }) => [name, instance.api]),
+		) as ExtensionApis<TExtensions>;
 		const router = createRouter(endpoints, { openapi: { disabled: true } });
 
 		const define = ((impl: AnyServiceMethodImpl) =>
@@ -644,6 +824,42 @@ export function createFutonicServiceConstructor<
 					) as unknown as Endpoint;
 				}
 
+				const basePath = handlerOptions.basePath.replace(/\/+$/, "");
+				const requestRoutes: ExtensionRoute[] = [
+					...(identity?.routes ?? []),
+					...extensionInstances.flatMap(
+						({ instance }) => instance.routes?.(basePath) ?? [],
+					),
+				];
+				if (identity) {
+					routeEndpoints.identitySignIn = createEndpoint(
+						"/signin",
+						{ method: "GET" },
+						async (ctx) => {
+							const request = (ctx as { request?: Request }).request;
+							if (!request) return new Response("no request", { status: 400 });
+							const returnTo = sameOriginUrl(
+								new URL(request.url).searchParams.get("returnTo"),
+								request.url,
+								basePath || "/",
+							);
+							return identity.signIn(request, returnTo);
+						},
+					) as unknown as Endpoint;
+				}
+				requestRoutes.forEach((route, index) => {
+					routeEndpoints[`futonicRoute${index}`] = createEndpoint(
+						route.path,
+						{ method: route.method as HTTPMethod[], disableBody: true },
+						async (ctx) => {
+							const request = (ctx as { request?: Request }).request;
+							return request
+								? route.handler(request)
+								: new Response("no request", { status: 400 });
+						},
+					) as unknown as Endpoint;
+				});
+
 				if (transferRoute) {
 					const { path, handler } = transferRoute;
 					routeEndpoints.storageTransfer = createEndpoint(
@@ -673,6 +889,7 @@ export function createFutonicServiceConstructor<
 			endpoints: endpoints as unknown as TEndpointsOverride,
 			router,
 			serviceMethods,
+			extensions: extensionApis,
 		};
 	};
 }
@@ -699,14 +916,29 @@ export function generateServiceDrizzleSchema<
 	D extends DrizzleDialect,
 	TDrizzle extends DrizzleBuilders,
 	TStorageDecl extends FutonicStorageOptions | undefined = { enabled: false },
+	TExtensions extends readonly AnyServiceExtension[] = [],
 >(
-	definition: { id: TServiceId; dbSchema: TDBSchema; storage?: TStorageDecl },
+	definition: {
+		id: TServiceId;
+		dbSchema: TDBSchema;
+		storage?: TStorageDecl;
+		extensions?: TExtensions;
+	},
 	dialect: D,
 	drizzle: TDrizzle,
 ): InferDrizzleSchema<TDBSchema, D, TServiceId, TDrizzle> &
+	InferDrizzleSchema<
+		{ tables: ExtensionTables<TExtensions> },
+		D,
+		TServiceId,
+		TDrizzle
+	> &
 	StorageSchemaOf<TStorageDecl, TServiceId, D, TDrizzle> {
 	const tables = generateDrizzleSchema({
-		serviceSchema: definition.dbSchema,
+		serviceSchema: withExtensionTables(
+			definition.dbSchema,
+			definition.extensions,
+		),
 		dialect,
 		prefix: definition.id,
 		drizzle,
@@ -722,6 +954,12 @@ export function generateServiceDrizzleSchema<
 		TServiceId,
 		TDrizzle
 	> &
+		InferDrizzleSchema<
+			{ tables: ExtensionTables<TExtensions> },
+			D,
+			TServiceId,
+			TDrizzle
+		> &
 		StorageSchemaOf<TStorageDecl, TServiceId, D, TDrizzle>;
 }
 

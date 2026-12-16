@@ -2,7 +2,9 @@ import { type } from "arktype";
 import { createClient } from "better-call/client";
 import Database from "better-sqlite3";
 import * as sqliteCore from "drizzle-orm/sqlite-core";
+import { betterAuth } from "./adapters";
 import type { DrizzleBuilders, DrizzleDialect } from "./drizzle";
+import { oauthServer } from "./oauth";
 import {
 	createFutonicServiceConstructor,
 	defineService,
@@ -10,6 +12,13 @@ import {
 } from "./service";
 
 /* IN SERVICE CODEBASE */
+
+const configSchema = type({
+	configVarA: "string",
+	publicUrl: "string",
+	oauthSecret: "string",
+	"admins?": "string[]",
+});
 
 const ticketingDefinition = defineService({
 	id: "ticketing",
@@ -27,13 +36,32 @@ const ticketingDefinition = defineService({
 			},
 		},
 	},
-	configSchema: type({
-		configVarA: "string",
-	}),
+	configSchema,
 	// Declaring `storage` surfaces a typed `ctx.storage`, scoped to this
 	// service's key namespace.
 	storage: { enabled: true },
+	identity: { enabled: true },
+	extensions: [
+		oauthServer<typeof configSchema.infer>({
+			resources: { "/mcp": { name: "Ticketing MCP", scopes: ["tickets"] } },
+			access: (identity, config) =>
+				config.admins?.includes(identity.subject) ?? true,
+			settings: (config) => ({
+				baseUrl: config.publicUrl,
+				secret: config.oauthSecret,
+			}),
+		}),
+	],
 	endpoints: (defineEndpoint) => ({
+		myTickets: defineEndpoint(
+			"/tickets/mine",
+			{ method: "GET" },
+			async (ctx) => {
+				const user = await ctx.context.serviceCtx.identity();
+				if (!user) throw ctx.error("UNAUTHORIZED");
+				return { subject: user.subject };
+			},
+		),
 		createTicket: defineEndpoint(
 			"/tickets",
 			{
@@ -109,8 +137,21 @@ const ticketingDrizzleSchema = (
 /* IN HOST CODEBASE */
 
 const ticketingService = createTicketingService({
-	config: { configVarA: "something" },
+	config: {
+		configVarA: "something",
+		publicUrl: "http://localhost/api/ticketing",
+		oauthSecret: "dev-oauth-secret-with-at-least-32-chars",
+	},
 	database: { connection: new Database(":memory:"), provider: "sqlite" },
+	identity: betterAuth(
+		{
+			api: { getSession: async () => null },
+			$context: Promise.resolve({
+				internalAdapter: { findUserById: async () => null },
+			}),
+		},
+		{ signInUrl: "/login" },
+	),
 	// No `provider` given, so futonic backs storage with the DB-backed default;
 	// it can't sign URLs, so `signingKey`/`baseUrl` are required and presigned
 	// URLs point back at the service's own transfer route.
@@ -139,6 +180,12 @@ const closed = await ticketingService.serviceMethods.closeStaleTickets({
 	olderThanDays: 30,
 });
 
+const mcpAuth = await ticketingService.extensions.oauth.authenticate(
+	new Request("http://localhost/api/ticketing/mcp"),
+	"/mcp",
+);
+
+void mcpAuth;
 void handler;
 void created;
 void closed;

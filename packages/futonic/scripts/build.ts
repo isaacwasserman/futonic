@@ -4,7 +4,14 @@ console.log("[futonic] Building...");
 
 await $`rm -rf dist`;
 await Bun.build({
-	entrypoints: ["src/index.ts", "src/client.ts", "src/drizzle.ts"],
+	entrypoints: [
+		"src/index.ts",
+		"src/client.ts",
+		"src/drizzle.ts",
+		"src/adapters/index.ts",
+		"src/adapters/oidc.ts",
+		"src/oauth/index.ts",
+	],
 	outdir: "dist",
 	target: "node",
 	format: "esm",
@@ -21,6 +28,9 @@ await Bun.build({
 		"pg",
 		"mysql2",
 		"better-sqlite3",
+		"oauth4webapi",
+		"oidc-provider",
+		"fetch-to-node",
 	],
 });
 
