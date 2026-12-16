@@ -27,9 +27,13 @@ function fakeProvider(calls: { identify: number }): IdentityProvider {
 const identityDefinition = defineService({
 	id: "svc",
 	dbSchema: { tables: {} },
-	configSchema: type({}),
+	configSchema: type({ "blocked?": "string" }),
 	identity: { enabled: true },
+	access: (identity, config) => identity.subject !== config.blocked,
 	endpoints: (defineEndpoint) => ({
+		mine: defineEndpoint("/mine", { method: "GET" }, async (ctx) => ({
+			subject: (await ctx.context.serviceCtx.authorize()).subject,
+		})),
 		me: defineEndpoint("/me", { method: "GET" }, async (ctx) => {
 			const { identity } = ctx.context.serviceCtx;
 			const first = await identity();
@@ -74,6 +78,44 @@ test("an endpoint gets the identity once per request, only when it asks", async 
 		new Request("http://app.test/api/svc/me"),
 	);
 	expect(await anonymous.json()).toEqual({ subject: null, same: true });
+});
+
+test("authorize applies the service's access rule", async () => {
+	const handlerFor = (blocked?: string) =>
+		createIdentityService({
+			config: blocked ? { blocked } : {},
+			database: { connection: createSqliteConnection(), provider: "sqlite" },
+			identity: fakeProvider({ identify: 0 }),
+		}).createHandler({ basePath: "/api/svc" });
+	const get = (blocked?: string, user?: string) =>
+		handlerFor(blocked).handle(
+			new Request("http://app.test/api/svc/mine", {
+				headers: user ? { "x-user": user } : {},
+			}),
+		);
+	expect(await (await get(undefined, "alice")).json()).toEqual({
+		subject: "alice",
+	});
+	expect((await get()).status).toBe(401);
+	expect((await get("alice", "alice")).status).toBe(403);
+});
+
+test("the mount path comes from baseUrl, and basePath must agree", async () => {
+	const make = (baseUrl?: string) =>
+		createIdentityService({
+			config: {},
+			database: { connection: createSqliteConnection(), provider: "sqlite" },
+			baseUrl,
+			identity: fakeProvider({ identify: 0 }),
+		});
+	const response = await make("http://app.test/api/svc/")
+		.createHandler()
+		.handle(new Request("http://app.test/api/svc/ping"));
+	expect(await response.json()).toEqual({ ok: true });
+	expect(() =>
+		make("http://app.test/api/svc").createHandler({ basePath: "/other" }),
+	).toThrow(/not the path of baseUrl/);
+	expect(() => make().createHandler()).toThrow(/pass baseUrl/);
 });
 
 test("/signin redirects to the host, and keeps only a same-origin returnTo", async () => {

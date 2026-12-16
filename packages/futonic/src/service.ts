@@ -2,6 +2,7 @@
 
 import type { StandardSchemaV1 } from "@standard-schema/spec";
 import {
+	APIError,
 	type Endpoint,
 	type EndpointContext,
 	type EndpointMetadata,
@@ -124,6 +125,11 @@ export type ServiceContext<
 		? {
 				/** Who sent the request. Asks the host once per request, on first call. */
 				identity: () => Promise<Identity | null>;
+				/**
+				 * The identity, checked by the service's `access` rule. Throws 401
+				 * when nobody is signed in and 403 when `access` refuses the user.
+				 */
+				authorize: () => Promise<Identity>;
 			}
 		: Record<never, never>);
 
@@ -169,6 +175,7 @@ function createServiceMiddleware<
 >(
 	serviceCtx: ServiceContext<TConfig, TDb, TStorage, false, TExtensionApis>,
 	identity: IdentityProvider | undefined,
+	access: (identity: Identity) => Promise<boolean>,
 ): ServiceMiddleware<TConfig, TDb, TStorage, TIdentity, TExtensionApis> {
 	type Ctx = ServiceContext<TConfig, TDb, TStorage, TIdentity, TExtensionApis>;
 	if (!identity) {
@@ -184,7 +191,16 @@ function createServiceMiddleware<
 			return resolved;
 		};
 		return {
-			serviceCtx: { ...serviceCtx, identity: resolveIdentity } as Ctx,
+			serviceCtx: {
+				...serviceCtx,
+				identity: resolveIdentity,
+				authorize: async () => {
+					const user = await resolveIdentity();
+					if (!user) throw new APIError("UNAUTHORIZED");
+					if (!(await access(user))) throw new APIError("FORBIDDEN");
+					return user;
+				},
+			} as Ctx,
 		};
 	});
 }
@@ -364,6 +380,11 @@ export type ServiceDefinition<
 	 * `ctx.identity()`, and the host must pass an `IdentityProvider`.
 	 */
 	identity?: TIdentityDecl;
+	/**
+	 * Decides if an identity may use the service. `ctx.authorize()` and
+	 * extensions (such as `oauthServer()`) apply it. Defaults to allow.
+	 */
+	access?: (identity: Identity, config: TConfig) => boolean | Promise<boolean>;
 	/** Add-ons such as `oauthServer()`. They need `identity: { enabled: true }`. */
 	extensions?: TExtensions;
 	/**
@@ -416,10 +437,39 @@ export type ServiceBlueprint<
 	configSchema: TConfigSchema;
 	storage?: TStorageDecl;
 	identity?: TIdentityDecl;
+	access?: (identity: Identity, config: never) => boolean | Promise<boolean>;
 	extensions?: TExtensions;
 	endpoints: (defineEndpoint: never) => TEndpoints;
 	serviceMethods?: (define: never) => TServiceMethods;
 };
+
+/** The mount path without a trailing slash (`""` at the root); `basePath` and `baseUrl` must agree. */
+function resolveBasePath(
+	serviceId: string,
+	basePath: string | undefined,
+	baseUrl: string | undefined,
+): string {
+	const fromUrl =
+		baseUrl === undefined
+			? undefined
+			: new URL(baseUrl).pathname.replace(/\/+$/, "");
+	const fromOption = basePath?.replace(/\/+$/, "");
+	if (fromOption === undefined && fromUrl === undefined) {
+		throw new Error(
+			`Service "${serviceId}": pass baseUrl to the constructor, or basePath to createHandler.`,
+		);
+	}
+	if (
+		fromOption !== undefined &&
+		fromUrl !== undefined &&
+		fromOption !== fromUrl
+	) {
+		throw new Error(
+			`Service "${serviceId}": basePath "${basePath}" is not the path of baseUrl "${baseUrl}".`,
+		);
+	}
+	return (fromOption ?? fromUrl) as string;
+}
 
 /** Strips the host's mount path so the router's root-defined endpoints match. */
 function stripBasePath(request: Request, basePath: string): Request {
@@ -482,8 +532,11 @@ const DEFAULT_OPENAPI_OPTIONS: OpenApiOptions = {
 };
 
 export type HandlerOptions = {
-	/** Mount path to strip before routing (e.g. `/api/servicedesk`, or `/` at root). */
-	basePath: string;
+	/**
+	 * Mount path to strip before routing (e.g. `/api/servicedesk`, or `/` at root).
+	 * Defaults to the path of the service's `baseUrl`.
+	 */
+	basePath?: string;
 	/**
 	 * Configure the OpenAPI reference route. Enabled at `/reference` by default;
 	 * pass `false` to disable it, or override individual fields.
@@ -505,7 +558,7 @@ export type FutonicService<
 	TExtensionApis = Record<never, never>,
 > = {
 	/** Builds a configured HTTP handler. */
-	createHandler: (options: HandlerOptions) => FutonicHandler;
+	createHandler: (options?: HandlerOptions) => FutonicHandler;
 	/**
 	 * The better-call endpoints — directly callable in-process, and the source
 	 * for the typesafe client: `createClient<typeof service.endpoints>()`.
@@ -539,6 +592,7 @@ export type FutonicService<
 export type StorageOptions = {
 	provider?: FutonicStorageAdapter;
 	signingKey?: string;
+	/** Defaults to the service's `baseUrl`. */
 	baseUrl?: string;
 };
 
@@ -546,6 +600,12 @@ export type StorageOptions = {
 export type ServiceOptions<TConfig, TIdentityDecl = { enabled: false }> = {
 	config: TConfig;
 	database: { connection: DatabaseConnection; provider: DatabaseProvider };
+	/**
+	 * Public URL of the service's mount, for example
+	 * `https://app.example.com/api/ticketing`. Its path is the default `basePath`;
+	 * storage and extensions use it for absolute URLs.
+	 */
+	baseUrl?: string;
 	storage?: StorageOptions;
 	logger?: Logger;
 } & (IdentityOf<TIdentityDecl> extends true
@@ -723,7 +783,8 @@ export function createFutonicServiceConstructor<
 					provider,
 					table: storageTableName(definition.id),
 				});
-			const { signingKey, baseUrl } = options.storage ?? {};
+			const signingKey = options.storage?.signingKey;
+			const baseUrl = options.storage?.baseUrl ?? options.baseUrl;
 			// An adapter that can't sign presigns against a route futonic hosts, which
 			// it can only point at once the host says where the service is reachable.
 			if (!base.signedUrl?.supported && !(signingKey && baseUrl)) {
@@ -744,6 +805,8 @@ export function createFutonicServiceConstructor<
 			});
 		}
 
+		const access = async (user: Identity) =>
+			!authored.access || (await authored.access(user, config));
 		const extensionInstances = extensions.map((extension) => ({
 			name: extension.name,
 			instance: extension.setup({
@@ -752,6 +815,8 @@ export function createFutonicServiceConstructor<
 				db,
 				dialect: provider,
 				identity: identity as IdentityProvider,
+				access,
+				baseUrl: options.baseUrl?.replace(/\/+$/, ""),
 				logger,
 			}),
 		}));
@@ -775,7 +840,7 @@ export function createFutonicServiceConstructor<
 		>;
 
 		const baseDefineEndpoint = createEndpoint.create({
-			use: [createServiceMiddleware(serviceCtx, identity)],
+			use: [createServiceMiddleware(serviceCtx, identity, access)],
 		});
 		// better-call rebuilds its runtime options from a fixed key set, dropping
 		// unknown ones — so relocate `output` onto `metadata` (which it preserves)
@@ -828,7 +893,12 @@ export function createFutonicServiceConstructor<
 		) as ResolveServiceMethods<TServiceMethods>;
 
 		return {
-			createHandler: (handlerOptions: HandlerOptions): FutonicHandler => {
+			createHandler: (handlerOptions: HandlerOptions = {}): FutonicHandler => {
+				const basePath = resolveBasePath(
+					definition.id,
+					handlerOptions.basePath,
+					options.baseUrl,
+				);
 				const openApi: OpenApiOptions =
 					handlerOptions.openApi === false
 						? { disabled: true }
@@ -868,7 +938,6 @@ export function createFutonicServiceConstructor<
 					) as unknown as Endpoint;
 				}
 
-				const basePath = handlerOptions.basePath.replace(/\/+$/, "");
 				const requestRoutes: ExtensionRoute[] = [
 					...(identity?.routes ?? []),
 					...extensionInstances.flatMap(
@@ -923,9 +992,7 @@ export function createFutonicServiceConstructor<
 				});
 				return {
 					handle: (request: Request): Promise<Response> =>
-						configuredRouter.handler(
-							stripBasePath(request, handlerOptions.basePath),
-						),
+						configuredRouter.handler(stripBasePath(request, basePath)),
 				};
 			},
 			// The runtime endpoints are the definition's; `TEndpointsOverride` is a

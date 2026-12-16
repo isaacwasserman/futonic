@@ -122,7 +122,9 @@ test("sign-in sets a session cookie that identify reads", async () => {
 		(identity?.state as { refreshToken?: string }).refreshToken,
 	).toBeString();
 
-	const tampered = `futonic_identity=${app.get("futonic_identity")?.replace(/.$/, "A")}`;
+	const [iv, data] = (app.get("futonic_identity") ?? "").split(".");
+	const flipped = data[0] === "A" ? "B" : "A";
+	const tampered = `futonic_identity=${iv}.${flipped}${data.slice(1)}`;
 	expect(
 		await provider.identify(
 			new Request("http://app.test/api/svc/x", {

@@ -363,7 +363,7 @@ void _outputTypeChecks;
 
 async function openApiDoc(
 	svc: ReturnType<typeof buildService>,
-	openApi?: Parameters<typeof svc.createHandler>[0]["openApi"],
+	openApi?: NonNullable<Parameters<typeof svc.createHandler>[0]>["openApi"],
 ) {
 	const res = await svc.createHandler({ basePath: "/", openApi }).handle(
 		new Request("http://x/reference", {

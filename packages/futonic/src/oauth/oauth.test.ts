@@ -17,18 +17,14 @@ const definition = defineService({
 	dbSchema: { tables: {} },
 	configSchema: type({ secret: "string", blocked: "string[]" }),
 	identity: { enabled: true },
+	access: (identity, config) => !config.blocked.includes(identity.subject),
 	extensions: [
-		oauthServer({
+		oauthServer<TestConfig>({
 			resources: {
 				"/mcp": { name: "Test MCP", scopes: ["read"] },
 				"/other": {},
 			},
-			access: (identity: Identity, config: TestConfig) =>
-				!config.blocked.includes(identity.subject),
-			settings: (config: TestConfig) => ({
-				baseUrl: BASE,
-				secret: config.secret,
-			}),
+			settings: (config) => ({ secret: config.secret }),
 		}),
 	],
 	endpoints: (defineEndpoint) => ({
@@ -64,6 +60,7 @@ function setup() {
 			blocked: ["bob"],
 		},
 		database: { connection, provider: "sqlite" },
+		baseUrl: BASE,
 		identity: session({
 			identify: async (request) => {
 				const user = /user=(\w+)/.exec(
@@ -76,10 +73,7 @@ function setup() {
 			signInUrl: `${ORIGIN}/login`,
 		}),
 	});
-	const handler = service.createHandler({
-		basePath: "/api/svc",
-		openApi: false,
-	});
+	const handler = service.createHandler({ openApi: false });
 	return { users, connection, service, handler };
 }
 

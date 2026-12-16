@@ -15,7 +15,6 @@ import {
 
 const configSchema = type({
 	configVarA: "string",
-	publicUrl: "string",
 	oauthSecret: "string",
 	"admins?": "string[]",
 });
@@ -41,15 +40,12 @@ const ticketingDefinition = defineService({
 	// service's key namespace.
 	storage: { enabled: true },
 	identity: { enabled: true },
+	access: (identity, config) =>
+		config.admins?.includes(identity.subject) ?? true,
 	extensions: [
 		oauthServer<typeof configSchema.infer>({
 			resources: { "/mcp": { name: "Ticketing MCP", scopes: ["tickets"] } },
-			access: (identity, config) =>
-				config.admins?.includes(identity.subject) ?? true,
-			settings: (config) => ({
-				baseUrl: config.publicUrl,
-				secret: config.oauthSecret,
-			}),
+			settings: (config) => ({ secret: config.oauthSecret }),
 		}),
 	],
 	endpoints: (defineEndpoint) => ({
@@ -57,8 +53,7 @@ const ticketingDefinition = defineService({
 			"/tickets/mine",
 			{ method: "GET" },
 			async (ctx) => {
-				const user = await ctx.context.serviceCtx.identity();
-				if (!user) throw ctx.error("UNAUTHORIZED");
+				const user = await ctx.context.serviceCtx.authorize();
 				return { subject: user.subject };
 			},
 		),
@@ -139,10 +134,10 @@ const ticketingDrizzleSchema = (
 const ticketingService = createTicketingService({
 	config: {
 		configVarA: "something",
-		publicUrl: "http://localhost/api/ticketing",
 		oauthSecret: "dev-oauth-secret-with-at-least-32-chars",
 	},
 	database: { connection: new Database(":memory:"), provider: "sqlite" },
+	baseUrl: "http://localhost/api/ticketing",
 	identity: betterAuth(
 		{
 			api: { getSession: async () => null },
@@ -155,17 +150,14 @@ const ticketingService = createTicketingService({
 	// No `provider` given, so futonic backs storage with the DB-backed default;
 	// it can't sign URLs, so `signingKey`/`baseUrl` are required and presigned
 	// URLs point back at the service's own transfer route.
-	storage: {
-		signingKey: "dev-signing-key",
-		baseUrl: "http://localhost/api/ticketing",
-	},
+	storage: { signingKey: "dev-signing-key" },
 });
 
 // Drizzle tables for migrations, keyed and SQL-named by the service id.
 const drizzleSchema = ticketingDrizzleSchema("sqlite", sqliteCore);
 
-// HTTP entry point: createHandler({ basePath }).handle(request) => Promise<Response>
-const handler = ticketingService.createHandler({ basePath: "/api/ticketing" });
+// HTTP entry point. The mount path comes from `baseUrl`.
+const handler = ticketingService.createHandler();
 
 // Typesafe client — typed from the service's router, called by method + path.
 const client = createClient<typeof ticketingService.router>({

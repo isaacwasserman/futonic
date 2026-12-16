@@ -31,7 +31,6 @@ import { oauthServer } from "futonic/oauth";
 // Host-supplied config, validated once at construction (any Standard Schema).
 const configSchema = type({
   apiKey: "string",
-  publicUrl: "string",
   oauthSecret: "string",
   "admins?": "string[]",
 });
@@ -70,21 +69,19 @@ export const ticketingDefinition = defineService({
   // service's own key namespace. Defaults to off.
   storage: { enabled: true },
 
-  // Opt into identity. Endpoints get `ctx.identity()`, and the host must pass
-  // an identity provider. The host says who the user is; the service decides access.
+  // Opt into identity. Endpoints get `ctx.identity()` and `ctx.authorize()`, and
+  // the host must pass an identity provider. The host says who the user is.
   identity: { enabled: true },
+
+  // The service decides access. `ctx.authorize()` and `oauthServer` both apply it.
+  access: (identity, config) => config.admins?.includes(identity.subject) ?? true,
 
   // Optional: be an OAuth server for external clients (for example MCP clients).
   // See "Let external clients sign in" below.
   extensions: [
     oauthServer<typeof configSchema.infer>({
       resources: { "/mcp": { name: "Ticketing MCP", scopes: ["tickets"] } },
-      access: (identity, config) =>
-        config.admins?.includes(identity.subject) ?? true,
-      settings: (config) => ({
-        baseUrl: config.publicUrl,
-        secret: config.oauthSecret,
-      }),
+      settings: (config) => ({ secret: config.oauthSecret }),
     }),
   ],
 
@@ -114,9 +111,9 @@ export const ticketingDefinition = defineService({
       },
     ),
     listTickets: defineEndpoint("/tickets", { method: "GET" }, async (ctx) => {
-      const { db, identity } = ctx.context.serviceCtx;
-      // Asks the host once per request, and only when the endpoint calls it.
-      if (!(await identity())) throw ctx.error("UNAUTHORIZED");
+      const { db, authorize } = ctx.context.serviceCtx;
+      // 401 when nobody is signed in, 403 when `access` refuses the user.
+      await authorize();
       return { items: await db.selectFrom("tickets").selectAll().execute() };
     }),
     // `storage` is a files-sdk `Files` instance; keys are namespaced by service
@@ -201,25 +198,24 @@ import { auth } from "./auth"; // the host's better-auth instance
 const ticketing = createTicketingService({
   config: {
     apiKey: process.env.TICKETING_KEY!,
-    publicUrl: "https://app.example.com/api/ticketing",
     oauthSecret: process.env.TICKETING_OAUTH_SECRET!, // 32+ characters
   },
   database: { connection: new Database("app.db"), provider: "sqlite" },
+  // Public URL of the mount. Its path is the handler's base path.
+  baseUrl: "https://app.example.com/api/ticketing",
   // Who the user is. See "Know who the user is" for other auth libraries.
   identity: betterAuth(auth, { signInUrl: "/login" }),
   // logger?: defaults to `console`, prefixed with the service id.
   // storage?: only for services that declare it. Omit `provider` to store blobs
-  // in the connection above. `signingKey`/`baseUrl` are required whenever the
-  // adapter can't sign its own URLs, which includes that default.
-  storage: {
-    signingKey: process.env.STORAGE_SIGNING_KEY!,
-    baseUrl: "https://app.example.com/api/ticketing",
-  },
+  // in the connection above. `signingKey` is required whenever the adapter
+  // can't sign its own URLs, which includes that default.
+  storage: { signingKey: process.env.STORAGE_SIGNING_KEY! },
 });
 
-// HTTP entry point: createHandler({ basePath }).handle(request) => Promise<Response>
-// `basePath` is the mount path, stripped before routing (`/` when mounted at root).
-const handler = ticketing.createHandler({ basePath: "/api/ticketing" });
+// HTTP entry point: createHandler().handle(request) => Promise<Response>.
+// The mount path (`/api/ticketing`) comes from `baseUrl` and is stripped before
+// routing. Without `baseUrl`, pass `createHandler({ basePath })`.
+const handler = ticketing.createHandler();
 export const route = (req: Request) => handler.handle(req);
 ```
 
@@ -306,7 +302,7 @@ createTicketingService({
 
 Each adapter brings its own optional peer dependencies — `files-sdk/s3` needs the `@aws-sdk/*` packages, for instance. With **no** `provider`, futonic stores blobs in the database connection it already has, in a per-service `ticketing_storage_objects` table. That's for development and small objects; point a real adapter at production.
 
-Adapters that can't mint their own URLs — the database default, the filesystem, in-memory — need a `signingKey` and a `baseUrl`, or construction throws. Given those, futonic mints HMAC-signed URLs itself and mounts a transfer route (`createHandler` wires it up automatically) that serves them through the adapter, so `url()` and `signedUploadUrl()` work the same on every backend.
+Adapters that can't mint their own URLs — the database default, the filesystem, in-memory — need a `signingKey` and the service's `baseUrl`, or construction throws. Given those, futonic mints HMAC-signed URLs itself and mounts a transfer route (`createHandler` wires it up automatically) that serves them through the adapter, so `url()` and `signedUploadUrl()` work the same on every backend.
 
 Two behaviors worth knowing when you presign an upload:
 
@@ -326,7 +322,7 @@ export const { ticketingTickets, ticketingStorageObjects } =
 
 ### Know who the user is
 
-A service with `identity: { enabled: true }` never reads an auth library. The host passes an `IdentityProvider`, and endpoints call `ctx.context.serviceCtx.identity()`, which gives `{ subject, email?, name?, claims } | null`. The service then decides access itself. `createHandler` also mounts `GET /signin?returnTo=…`, which sends the browser to the host's sign-in page (only a same-origin `returnTo` is kept).
+A service with `identity: { enabled: true }` never reads an auth library. The host passes an `IdentityProvider`, and endpoints call `ctx.context.serviceCtx.identity()`, which gives `{ subject, email?, name?, claims } | null`. The service decides access with one `access` rule in `defineService`; `ctx.authorize()` applies it and gives the identity, or throws 401 or 403. `createHandler` also mounts `GET /signin?returnTo=…`, which sends the browser to the host's sign-in page (only a same-origin `returnTo` is kept).
 
 Pick the adapter that matches the host's auth:
 
@@ -360,7 +356,7 @@ oidc({
 
 `oauthServer()` from `futonic/oauth` makes the service its own OAuth 2.1 authorization server for clients such as MCP clients, while the host stays the identity provider. It needs `oidc-provider` and `fetch-to-node`, and it runs on Node only.
 
-Under the service's base path it serves `/oauth/*` (dynamic client registration, PKCE S256, resource indicators, refresh token rotation, revocation) and `/.well-known/oauth-protected-resource/<resource>`. Sign-in goes to the host through the identity provider, then the user sees a consent page on each authorization. `access` runs at authorization and again at each refresh, after the provider's `refresh(subject)`, so a removed user loses access within one access-token lifetime. Access tokens are opaque, bound to the resource URL, and stored only as hashes in the service's `oauth_records` table.
+Under the service's base path it serves `/oauth/*` (dynamic client registration, PKCE S256, resource indicators, refresh token rotation, revocation) and `/.well-known/oauth-protected-resource/<resource>`. Sign-in goes to the host through the identity provider, then the user sees a consent page on each authorization. The service's `access` rule runs at authorization and again at each refresh, after the provider's `refresh(subject)`, so a removed user loses access within one access-token lifetime. Access tokens are opaque, bound to the resource URL, and stored only as hashes in the service's `oauth_records` table.
 
 Serve a protected resource as an ordinary endpoint. Extensions are on `ctx.context.serviceCtx.extensions` (and on `service.extensions` for host code):
 

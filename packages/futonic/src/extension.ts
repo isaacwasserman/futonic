@@ -3,7 +3,7 @@
 import type { HTTPMethod } from "better-call";
 import type { Kysely } from "kysely";
 import type { TableDefinition } from "./db-schema";
-import type { IdentityProvider } from "./identity";
+import type { Identity, IdentityProvider } from "./identity";
 import type { DatabaseProvider } from "./kysely";
 
 type ExtensionLogger = {
@@ -34,6 +34,10 @@ export interface ExtensionRuntime {
 	db: Kysely<any>;
 	dialect: DatabaseProvider;
 	identity: IdentityProvider;
+	/** The service's `access` rule. */
+	access: (identity: Identity) => Promise<boolean>;
+	/** The host's `baseUrl` for the service mount, without a trailing slash. */
+	baseUrl?: string;
 	logger: ExtensionLogger;
 }
 

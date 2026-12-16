@@ -25,8 +25,6 @@ import { consentPage, errorPage } from "./pages";
 import { OAUTH_TABLES, type OAuthDB } from "./tables";
 
 export type OAuthServerSettings = {
-	/** Public URL of the service mount, for example `https://app.example.com/api/barnacle`. */
-	baseUrl: string;
 	/** Key material for cookies and signing keys; at least 32 characters. Keep it stable. */
 	secret: string;
 	/** Seconds. Defaults to 1 hour; a removed user keeps access for at most this long. */
@@ -44,8 +42,6 @@ export type OAuthResource = {
 export type OAuthServerOptions<TConfig> = {
 	/** Protected resources, keyed by their path under the service mount (for example `/mcp`). */
 	resources: Record<string, OAuthResource>;
-	/** Decides if an identity may get tokens. Runs at authorization and at each refresh. */
-	access?: (identity: Identity, config: TConfig) => boolean | Promise<boolean>;
 	/** Reads the host's settings from the service's validated config. */
 	settings: (config: TConfig) => OAuthServerSettings;
 };
@@ -156,15 +152,19 @@ export function oauthServer<TConfig>(
 		setup: (runtime) => {
 			const config = runtime.config as TConfig;
 			const settings = options.settings(config);
-			const baseUrl = settings.baseUrl.replace(/\/+$/, "");
+			if (!runtime.baseUrl) {
+				throw new Error(
+					`Service "${runtime.serviceId}" uses oauthServer, which needs the baseUrl option.`,
+				);
+			}
+			const baseUrl = runtime.baseUrl;
 			const basePath = new URL(baseUrl).pathname.replace(/\/+$/, "");
 			const issuer = `${baseUrl}/oauth`;
 			const issuerPath = `${basePath}/oauth`;
 			const db = runtime.db as Kysely<OAuthDB>;
 			const identities = createIdentityStore(db);
 			const identity: IdentityProvider = runtime.identity;
-			const allowed = async (candidate: Identity) =>
-				!options.access || (await options.access(candidate, config));
+			const allowed = runtime.access;
 			const accessTokenTtl = settings.accessTokenTtl ?? 60 * 60;
 			const refreshTokenTtl = settings.refreshTokenTtl ?? 30 * 24 * 60 * 60;
 
@@ -470,12 +470,7 @@ export function oauthServer<TConfig>(
 							new URL(`${issuer}/.well-known/openid-configuration`),
 						);
 
-			const routes = (mountPath: string): ExtensionRoute[] => {
-				if (mountPath !== basePath) {
-					throw new Error(
-						`The OAuth baseUrl path "${basePath}" must be the handler's basePath "${mountPath}".`,
-					);
-				}
+			const routes = (): ExtensionRoute[] => {
 				const metadataRoutes = Object.entries(options.resources).flatMap(
 					([path, resource]) => {
 						const handler = protectedResourceMetadata(path, resource);
