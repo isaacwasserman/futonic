@@ -1,22 +1,8 @@
 /** AES-GCM sealing of small JSON values for cookies, keyed by a host secret. */
 
+import { assertSecret, fromBase64Url, toBase64Url } from "../internal";
+
 const encoder = new TextEncoder();
-
-function toBase64Url(bytes: Uint8Array): string {
-	let binary = "";
-	for (const byte of bytes) binary += String.fromCharCode(byte);
-	return btoa(binary)
-		.replace(/\+/g, "-")
-		.replace(/\//g, "_")
-		.replace(/=+$/, "");
-}
-
-function fromBase64Url(value: string): Uint8Array<ArrayBuffer> {
-	const binary = atob(value.replace(/-/g, "+").replace(/_/g, "/"));
-	const bytes = new Uint8Array(binary.length);
-	for (let i = 0; i < binary.length; i++) bytes[i] = binary.charCodeAt(i);
-	return bytes;
-}
 
 async function deriveKey(secret: string): Promise<CryptoKey> {
 	const material = await crypto.subtle.importKey(
@@ -50,9 +36,7 @@ export type Sealer = {
 
 /** `purpose` is authenticated, so a value sealed for one cookie cannot be used as another. */
 export function createSealer(secret: string): Sealer {
-	if (secret.length < 32) {
-		throw new Error("The cookie secret must have at least 32 characters.");
-	}
+	assertSecret(secret, "The cookie secret");
 	const key = deriveKey(secret);
 	return {
 		seal: async (value, purpose) => {

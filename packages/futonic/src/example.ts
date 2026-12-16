@@ -42,11 +42,13 @@ const ticketingDefinition = defineService({
 	identity: { enabled: true },
 	access: (identity, config) =>
 		config.admins?.includes(identity.subject) ?? true,
-	extensions: [
-		oauthServer<typeof configSchema.infer>({
-			resources: { "/mcp": { name: "Ticketing MCP", scopes: ["tickets"] } },
-			settings: (config) => ({ secret: config.oauthSecret }),
-		}),
+	extensions: (use) => [
+		use(
+			oauthServer({
+				resources: { "/feed": { name: "Ticket feed", scopes: ["tickets"] } },
+				settings: (config) => ({ secret: config.oauthSecret }),
+			}),
+		),
 	],
 	endpoints: (defineEndpoint) => ({
 		myTickets: defineEndpoint(
@@ -55,6 +57,19 @@ const ticketingDefinition = defineService({
 			async (ctx) => {
 				const user = await ctx.context.serviceCtx.authorize();
 				return { subject: user.subject };
+			},
+		),
+		// For external OAuth clients: a bearer token, not the host's session.
+		feed: defineEndpoint(
+			"/feed",
+			{ method: "GET", requireRequest: true },
+			async (ctx) => {
+				const { identity } =
+					await ctx.context.serviceCtx.extensions.oauth.authorize(
+						ctx.request,
+						"/feed",
+					);
+				return { subject: identity.subject, tickets: [] };
 			},
 		),
 		createTicket: defineEndpoint(
@@ -172,12 +187,6 @@ const closed = await ticketingService.serviceMethods.closeStaleTickets({
 	olderThanDays: 30,
 });
 
-const mcpAuth = await ticketingService.extensions.oauth.authenticate(
-	new Request("http://localhost/api/ticketing/mcp"),
-	"/mcp",
-);
-
-void mcpAuth;
 void handler;
 void created;
 void closed;

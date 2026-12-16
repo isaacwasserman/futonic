@@ -26,9 +26,9 @@ export interface ExtensionRoute {
 	handler: (request: Request) => Promise<Response>;
 }
 
-export interface ExtensionRuntime {
+export interface ExtensionRuntime<TConfig = unknown> {
 	serviceId: string;
-	config: unknown;
+	config: TConfig;
 	/** The service's database, with its table prefix. Extension tables use their schema keys. */
 	// biome-ignore lint/suspicious/noExplicitAny: extensions type their own tables
 	db: Kysely<any>;
@@ -54,15 +54,28 @@ export interface ServiceExtension<
 		TableDefinition
 	>,
 	TApi = unknown,
+	TConfig = unknown,
 > {
 	name: TName;
 	/** Added to the service's tables (same prefix, same Drizzle generation). */
 	tables?: TTables;
-	setup: (runtime: ExtensionRuntime) => ExtensionInstance<TApi>;
+	setup: (runtime: ExtensionRuntime<TConfig>) => ExtensionInstance<TApi>;
 }
 
 // biome-ignore lint/suspicious/noExplicitAny: broad constraint for any extension
-export type AnyServiceExtension = ServiceExtension<string, any, any>;
+export type AnyServiceExtension = ServiceExtension<string, any, any, any>;
+
+/**
+ * Binds an extension to the service's config type, so the compiler checks
+ * (and infers) what the extension reads from the config.
+ */
+export type UseExtension<TConfig> = <
+	TName extends string,
+	TTables extends Record<string, TableDefinition>,
+	TApi,
+>(
+	extension: ServiceExtension<TName, TTables, TApi, TConfig>,
+) => ServiceExtension<TName, TTables, TApi, TConfig>;
 
 /** `service.extensions`: each extension's API under its name. */
 export type ExtensionApis<T extends readonly AnyServiceExtension[]> = {

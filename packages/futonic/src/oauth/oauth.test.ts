@@ -1,5 +1,6 @@
 import { expect, test } from "bun:test";
 import { type } from "arktype";
+import type { APIError } from "better-call";
 import { session } from "../adapters";
 import type { Identity } from "../identity";
 import { createFutonicServiceConstructor, defineService } from "../service";
@@ -10,22 +11,22 @@ const ORIGIN = "http://app.test";
 const BASE = `${ORIGIN}/api/svc`;
 const REDIRECT = "http://127.0.0.1:7777/callback";
 
-type TestConfig = { secret: string; blocked: string[] };
-
 const definition = defineService({
 	id: "svc",
 	dbSchema: { tables: {} },
 	configSchema: type({ secret: "string", blocked: "string[]" }),
 	identity: { enabled: true },
 	access: (identity, config) => !config.blocked.includes(identity.subject),
-	extensions: [
-		oauthServer<TestConfig>({
-			resources: {
-				"/mcp": { name: "Test MCP", scopes: ["read"] },
-				"/other": {},
-			},
-			settings: (config) => ({ secret: config.secret }),
-		}),
+	extensions: (use) => [
+		use(
+			oauthServer({
+				resources: {
+					"/mcp": { name: "Test MCP", scopes: ["read"] },
+					"/other": {},
+				},
+				settings: (config) => ({ secret: config.secret }),
+			}),
+		),
 	],
 	endpoints: (defineEndpoint) => ({
 		mcp: defineEndpoint(
@@ -33,10 +34,9 @@ const definition = defineService({
 			{ method: ["GET", "POST"], disableBody: true, requireRequest: true },
 			async (ctx) => {
 				const { oauth } = ctx.context.serviceCtx.extensions;
-				const auth = await oauth.authenticate(ctx.request, "/mcp");
-				if (!auth.ok) return auth.response;
+				const { identity } = await oauth.authorize(ctx.request, "/mcp");
 				return Response.json({
-					subject: auth.identity.subject,
+					subject: identity.subject,
 					body: await ctx.request.text(),
 				});
 			},
@@ -44,8 +44,65 @@ const definition = defineService({
 	}),
 });
 
+defineService({
+	id: "typed",
+	dbSchema: { tables: {} },
+	configSchema: type({ secret: "string" }),
+	identity: { enabled: true },
+	extensions: (use) => [
+		use(
+			oauthServer({
+				resources: { "/mcp": {} },
+				// @ts-expect-error the config has no such key
+				settings: (config) => ({ secret: config.missing }),
+			}),
+		),
+	],
+	endpoints: (defineEndpoint) => ({
+		mcp: defineEndpoint(
+			"/mcp",
+			{ method: "GET", requireRequest: true },
+			async (ctx) => {
+				await ctx.context.serviceCtx.extensions.oauth.authorize(
+					ctx.request,
+					// @ts-expect-error not a resource of this service
+					"/nope",
+				);
+				return null;
+			},
+		),
+	}),
+});
+
+defineService({
+	id: "wrongconfig",
+	dbSchema: { tables: {} },
+	configSchema: type({ secret: "string" }),
+	identity: { enabled: true },
+	extensions: (use) => [
+		use(
+			// @ts-expect-error the extension's config type is not the service's
+			oauthServer<{ other: string }, { "/x": object }>({
+				resources: { "/x": {} },
+				settings: (config) => ({ secret: config.other }),
+			}),
+		),
+	],
+	endpoints: () => ({}),
+});
+
+async function rejection(promise: Promise<unknown>): Promise<APIError> {
+	try {
+		await promise;
+	} catch (error) {
+		return error as APIError;
+	}
+	throw new Error("expected a rejection");
+}
+
 function setup() {
 	const users = new Set(["alice", "bob"]);
+	const refreshStates: unknown[] = [];
 	const connection = createSqliteConnection();
 	const exec = (sql: string) =>
 		(connection as unknown as { exec: (sql: string) => void }).exec(sql);
@@ -66,15 +123,21 @@ function setup() {
 				const user = /user=(\w+)/.exec(
 					request.headers.get("cookie") ?? "",
 				)?.[1];
-				return user && users.has(user) ? { subject: user, claims: {} } : null;
+				return user && users.has(user)
+					? { subject: user, claims: {}, state: `upstream-${user}` }
+					: null;
 			},
-			refresh: async (subject) =>
-				users.has(subject) ? { subject, claims: { refreshed: true } } : null,
+			refresh: async (subject, state) => {
+				refreshStates.push(state);
+				return users.has(subject)
+					? { subject, claims: { refreshed: true }, state: "rotated" }
+					: null;
+			},
 			signInUrl: `${ORIGIN}/login`,
 		}),
 	});
 	const handler = service.createHandler({ openApi: false });
-	return { users, connection, service, handler };
+	return { users, refreshStates, connection, service, handler };
 }
 
 type Setup = ReturnType<typeof setup>;
@@ -257,22 +320,32 @@ test("DCR, sign-in, consent, code, token and bearer checks", async () => {
 	const { tokens } = await signInAndGetTokens(app);
 	const oauth = app.service.extensions.oauth;
 
-	const ok = await oauth.authenticate(bearer(tokens.access_token), "/mcp");
-	expect(ok.ok && ok.identity.subject).toBe("alice");
-	expect(ok.ok && ok.scopes).toEqual(["read"]);
+	const ok = await oauth.authorize(bearer(tokens.access_token), "/mcp");
+	expect(ok.identity).toEqual({ subject: "alice", claims: {} });
+	expect(ok.scopes).toEqual(["read"]);
 
-	const wrongAudience = await oauth.authenticate(
-		bearer(tokens.access_token),
-		"/other",
+	const wrongAudience = await rejection(
+		oauth.authorize(bearer(tokens.access_token), "/other"),
 	);
-	expect(wrongAudience.ok).toBe(false);
+	expect(wrongAudience.statusCode).toBe(401);
 
-	const missing = await oauth.authenticate(new Request(`${BASE}/mcp`), "/mcp");
-	expect(missing.ok).toBe(false);
-	expect(!missing.ok && missing.response.headers.get("www-authenticate")).toBe(
+	const missing = await rejection(
+		oauth.authorize(new Request(`${BASE}/mcp`), "/mcp"),
+	);
+	expect(new Headers(missing.headers).get("www-authenticate")).toBe(
 		`Bearer resource_metadata="${BASE}/.well-known/oauth-protected-resource/mcp", scope="read"`,
 	);
-	expect((await oauth.authenticate(bearer("nope"), "/mcp")).ok).toBe(false);
+	expect(
+		(await rejection(oauth.authorize(bearer("nope"), "/mcp"))).statusCode,
+	).toBe(401);
+
+	const scope = await rejection(
+		oauth.authorize(bearer(tokens.access_token), "/mcp", ["write"]),
+	);
+	expect(scope.statusCode).toBe(403);
+	expect(new Headers(scope.headers).get("www-authenticate")).toContain(
+		'error="insufficient_scope"',
+	);
 
 	const rows = (
 		app.connection as unknown as {
@@ -284,6 +357,16 @@ test("DCR, sign-in, consent, code, token and bearer checks", async () => {
 	const stored = JSON.stringify(rows);
 	expect(stored).not.toContain(tokens.access_token);
 	expect(stored).not.toContain(tokens.refresh_token);
+
+	const identities = (
+		app.connection as unknown as {
+			prepare: (sql: string) => { all: () => Record<string, string>[] };
+		}
+	)
+		.prepare("select state from svc_oauth_identities")
+		.all();
+	expect(identities).toHaveLength(1);
+	expect(JSON.stringify(identities)).not.toContain("upstream-alice");
 });
 
 test("refresh checks the user again", async () => {
@@ -297,11 +380,12 @@ test("refresh checks the user again", async () => {
 	});
 	expect(refreshed.status).toBe(200);
 	expect(refreshed.body.refresh_token).not.toBe(tokens.refresh_token);
-	const after = await app.service.extensions.oauth.authenticate(
+	expect(app.refreshStates).toEqual(["upstream-alice"]);
+	const after = await app.service.extensions.oauth.authorize(
 		bearer(refreshed.body.access_token),
 		"/mcp",
 	);
-	expect(after.ok && after.identity.claims).toEqual({ refreshed: true });
+	expect(after.identity.claims).toEqual({ refreshed: true });
 
 	app.users.delete("alice");
 	const denied = await token(app, {
@@ -311,6 +395,27 @@ test("refresh checks the user again", async () => {
 	});
 	expect(denied.status).toBe(400);
 	expect(denied.body.error).toBe("invalid_grant");
+	expect(app.refreshStates).toEqual(["upstream-alice", "rotated"]);
+});
+
+test("a reused refresh token revokes the grant", async () => {
+	const app = setup();
+	const { clientId, tokens } = await signInAndGetTokens(app);
+	const refresh = (refreshToken: string) =>
+		token(app, {
+			grant_type: "refresh_token",
+			refresh_token: refreshToken,
+			client_id: clientId,
+		});
+
+	const first = await refresh(tokens.refresh_token);
+	expect(first.status).toBe(200);
+	const reused = await refresh(tokens.refresh_token);
+	expect(reused.body.error).toBe("invalid_grant");
+	expect(app.refreshStates).toEqual(["upstream-alice"]);
+	expect((await refresh(first.body.refresh_token)).body.error).toBe(
+		"invalid_grant",
+	);
 });
 
 test("a user without access gets access_denied", async () => {
@@ -332,4 +437,18 @@ test("deny on the consent page gives access_denied", async () => {
 		body: "decision=deny",
 	});
 	expect(new URL(done.url).searchParams.get("error")).toBe("access_denied");
+});
+
+test("oauthServer needs an identity provider with refresh", () => {
+	expect(() =>
+		createFutonicServiceConstructor(definition)({
+			config: { secret: "an-oauth-secret-with-at-least-32-chars", blocked: [] },
+			database: { connection: createSqliteConnection(), provider: "sqlite" },
+			baseUrl: BASE,
+			identity: session({
+				identify: async () => null,
+				signInUrl: `${ORIGIN}/login`,
+			}),
+		}),
+	).toThrow(/refresh\(\)/);
 });

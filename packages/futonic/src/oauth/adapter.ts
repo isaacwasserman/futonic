@@ -61,7 +61,12 @@ export function createAdapterFactory(db: Kysely<OAuthDB>) {
 					consumedAt: null,
 				};
 				await db.transaction().execute(async (trx) => {
-					await trx.deleteFrom("oauthRecords").where("key", "=", key).execute();
+					await trx
+						.deleteFrom("oauthRecords")
+						.where((eb) =>
+							eb.or([eb("key", "=", key), eb("expiresAt", "<=", now())]),
+						)
+						.execute();
 					await trx.insertInto("oauthRecords").values(row).execute();
 				});
 			},

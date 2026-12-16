@@ -1,4 +1,4 @@
-import type { Identity, IdentityProvider } from "../identity";
+import type { Identity, RefreshableIdentityProvider } from "../identity";
 import { type SignInUrl, session } from "./session";
 
 type BetterAuthUser = {
@@ -44,7 +44,7 @@ function toIdentity(user: BetterAuthUser | null | undefined): Identity | null {
 export function betterAuth(
 	auth: BetterAuthLike,
 	options: BetterAuthIdentityOptions,
-): IdentityProvider {
+): RefreshableIdentityProvider {
 	return session({
 		...options,
 		identify: async (request) =>

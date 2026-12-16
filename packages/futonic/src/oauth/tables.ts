@@ -11,7 +11,11 @@ export const OAUTH_TABLES = {
 			expiresAt: { type: "integer", optional: true },
 			consumedAt: { type: "integer", optional: true },
 		},
-		indexes: [{ columns: ["grantId"] }, { columns: ["uid"] }],
+		indexes: [
+			{ columns: ["grantId"] },
+			{ columns: ["uid"] },
+			{ columns: ["expiresAt"] },
+		],
 	},
 	oauthIdentities: {
 		name: "oauth_identities",

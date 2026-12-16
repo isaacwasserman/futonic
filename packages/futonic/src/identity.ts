@@ -24,10 +24,16 @@ export interface IdentityProvider {
 	identify(request: Request): Promise<Identity | null>;
 	/** A response that starts sign-in and brings the user back to `returnTo`. */
 	signIn(request: Request, returnTo: string): Response | Promise<Response>;
-	/** The user's current identity, or null when the user is no longer valid. */
-	refresh(subject: string, state?: unknown): Promise<Identity | null>;
+	/**
+	 * The user's current identity, or null when the user is no longer valid.
+	 * Needed by `oauthServer()`, which re-checks the user at each token refresh.
+	 */
+	refresh?(subject: string, state?: unknown): Promise<Identity | null>;
 	routes?: IdentityRoute[];
 }
+
+export type RefreshableIdentityProvider = IdentityProvider &
+	Required<Pick<IdentityProvider, "refresh">>;
 
 /** Turns on `ctx.identity()` for a service; the host then must pass an `IdentityProvider`. */
 export type IdentityOptions = { enabled: boolean };

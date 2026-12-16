@@ -3,9 +3,10 @@
 import * as oauth from "oauth4webapi";
 import {
 	type Identity,
-	type IdentityProvider,
+	type RefreshableIdentityProvider,
 	sameOriginUrl,
 } from "../identity";
+import { basePathOf } from "../internal";
 import { createSealer, readCookie, serializeCookie } from "./seal";
 
 export type OidcIdentityOptions = {
@@ -58,10 +59,12 @@ function identityFrom(
 	};
 }
 
-export function oidc(options: OidcIdentityOptions): IdentityProvider {
+export function oidc(
+	options: OidcIdentityOptions,
+): RefreshableIdentityProvider {
 	const issuer = new URL(options.issuer);
 	const baseUrl = options.baseUrl.replace(/\/+$/, "");
-	const basePath = new URL(baseUrl).pathname.replace(/\/+$/, "") || "/";
+	const basePath = basePathOf(baseUrl) || "/";
 	const redirectUri = `${baseUrl}${CALLBACK_PATH}`;
 	const secure = baseUrl.startsWith("https:");
 	const cookieName = options.cookieName ?? "futonic_identity";

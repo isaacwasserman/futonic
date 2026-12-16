@@ -12,6 +12,7 @@ import type {
 	UploadOptions,
 	UrlOptions,
 } from "files-sdk";
+import { fromBase64Url, toBase64Url } from "../internal";
 import type { FutonicStorageAdapter } from "./types";
 
 const DEFAULT_PATH = "/_storage";
@@ -56,22 +57,6 @@ function bytesOf(value: string): Uint8Array<ArrayBuffer> {
 	const src = encoder.encode(value);
 	const out = new Uint8Array(new ArrayBuffer(src.byteLength));
 	out.set(src);
-	return out;
-}
-
-function toBase64Url(bytes: Uint8Array): string {
-	let binary = "";
-	for (const b of bytes) binary += String.fromCharCode(b);
-	return btoa(binary)
-		.replace(/\+/g, "-")
-		.replace(/\//g, "_")
-		.replace(/=+$/, "");
-}
-
-function fromBase64Url(value: string): Uint8Array<ArrayBuffer> {
-	const binary = atob(value.replace(/-/g, "+").replace(/_/g, "/"));
-	const out = new Uint8Array(new ArrayBuffer(binary.length));
-	for (let i = 0; i < binary.length; i++) out[i] = binary.charCodeAt(i);
 	return out;
 }
 

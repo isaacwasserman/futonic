@@ -3,7 +3,13 @@
  * MCP clients). The host stays the identity provider. Node only.
  */
 
-import { createPrivateKey, hkdfSync } from "node:crypto";
+import {
+	createECDH,
+	createHash,
+	createPrivateKey,
+	hkdfSync,
+} from "node:crypto";
+import { APIError } from "better-call";
 import type { Kysely } from "kysely";
 import Provider, {
 	type Account,
@@ -13,12 +19,14 @@ import Provider, {
 	errors,
 	interactionPolicy,
 } from "oidc-provider";
+import { type Sealer, createSealer } from "../adapters/seal";
 import type {
 	ExtensionMethod,
 	ExtensionRoute,
 	ServiceExtension,
 } from "../extension";
-import type { Identity, IdentityProvider } from "../identity";
+import type { Identity } from "../identity";
+import { assertSecret, basePathOf, toBase64Url } from "../internal";
 import { createAdapterFactory } from "./adapter";
 import { fromNode, toNode } from "./bridge";
 import { consentPage, errorPage } from "./pages";
@@ -39,24 +47,34 @@ export type OAuthResource = {
 	scopes?: string[];
 };
 
-export type OAuthServerOptions<TConfig> = {
+export type OAuthServerOptions<
+	TConfig,
+	TResources extends Record<string, OAuthResource>,
+> = {
 	/** Protected resources, keyed by their path under the service mount (for example `/mcp`). */
-	resources: Record<string, OAuthResource>;
+	resources: TResources;
 	/** Reads the host's settings from the service's validated config. */
 	settings: (config: TConfig) => OAuthServerSettings;
 };
 
-export type Authentication =
-	| { ok: true; identity: Identity; clientId: string; scopes: string[] }
-	| { ok: false; response: Response };
+export type OAuthAuthorization = {
+	identity: Identity;
+	clientId: string;
+	scopes: string[];
+};
 
-export type OAuthServerApi = {
+export type OAuthServerApi<TPath extends string = string> = {
 	issuer: string;
-	/** Checks the bearer token of a request to the resource at `resourcePath`. */
-	authenticate: (
+	/**
+	 * Checks the bearer token of a request to the resource at `resourcePath`.
+	 * Throws a 401 (or a 403 when `requiredScopes` are missing) with the
+	 * `WWW-Authenticate` challenge that OAuth clients follow.
+	 */
+	authorize: (
 		request: Request,
-		resourcePath: string,
-	) => Promise<Authentication>;
+		resourcePath: TPath,
+		requiredScopes?: string[],
+	) => Promise<OAuthAuthorization>;
 };
 
 const METADATA_METHODS: ExtensionMethod[] = ["GET", "OPTIONS"];
@@ -68,51 +86,90 @@ const CORS = {
 		"authorization, content-type, mcp-protocol-version",
 };
 
-function deriveKeys(secret: string): { cookieKey: string; jwk: JWK } {
-	if (secret.length < 32) {
-		throw new Error("The OAuth secret must have at least 32 characters.");
-	}
+const preflight = () => new Response(null, { status: 204, headers: CORS });
+
+/** RFC 7638 thumbprint over the key's required members. */
+function thumbprint(jwk: JWK, members: (keyof JWK)[]): string {
+	const required = Object.fromEntries(members.map((m) => [m, jwk[m]]));
+	return toBase64Url(
+		createHash("sha256").update(JSON.stringify(required)).digest(),
+	);
+}
+
+/** Every key comes from the one secret, so all instances of the host agree. */
+function deriveKeys(secret: string) {
+	assertSecret(secret, "The OAuth secret");
 	const derive = (info: string) =>
 		Buffer.from(hkdfSync("sha256", secret, "", `futonic oauth ${info}`, 32));
-	const seed = derive("signing");
-	const pkcs8 = Buffer.concat([
-		Buffer.from("302e020100300506032b657004220420", "hex"),
-		seed,
-	]);
-	const jwk = createPrivateKey({
-		key: pkcs8,
+
+	const ecSeed = derive("signing es256");
+	const ecdh = createECDH("prime256v1");
+	ecdh.setPrivateKey(ecSeed);
+	const point = ecdh.getPublicKey();
+	const ec: JWK = {
+		kty: "EC",
+		crv: "P-256",
+		x: toBase64Url(point.subarray(1, 33)),
+		y: toBase64Url(point.subarray(33)),
+		d: toBase64Url(ecSeed),
+	};
+	const ed = createPrivateKey({
+		key: Buffer.concat([
+			Buffer.from("302e020100300506032b657004220420", "hex"),
+			derive("signing"),
+		]),
 		format: "der",
 		type: "pkcs8",
-	}).export({
-		format: "jwk",
-	}) as JWK;
+	}).export({ format: "jwk" }) as JWK;
+
 	return {
 		cookieKey: derive("cookies").toString("hex"),
-		jwk: {
-			...jwk,
-			alg: "EdDSA",
-			use: "sig",
-			kid: seed.toString("hex").slice(0, 16),
-		},
+		stateSealer: createSealer(derive("identity state").toString("hex")),
+		jwks: [
+			{
+				...ec,
+				alg: "ES256",
+				use: "sig",
+				kid: thumbprint(ec, ["crv", "kty", "x", "y"]),
+			},
+			{
+				...ed,
+				alg: "EdDSA",
+				use: "sig",
+				kid: thumbprint(ed, ["crv", "kty", "x"]),
+			},
+		],
 	};
 }
 
-function createIdentityStore(db: Kysely<OAuthDB>) {
+/** Identity snapshots for token holders; the refresh state is encrypted. */
+function createIdentityStore(db: Kysely<OAuthDB>, sealer: Sealer) {
+	const purpose = (subject: string) => `oauth identity state ${subject}`;
+	const row = (subject: string) =>
+		db
+			.selectFrom("oauthIdentities")
+			.selectAll()
+			.where("subject", "=", subject)
+			.executeTakeFirst();
 	return {
-		async load(subject: string): Promise<Identity | null> {
-			const row = await db
-				.selectFrom("oauthIdentities")
-				.selectAll()
-				.where("subject", "=", subject)
-				.executeTakeFirst();
-			if (!row) return null;
+		async load(
+			subject: string,
+		): Promise<{ identity: Identity; state: unknown } | null> {
+			const stored = await row(subject);
+			if (!stored) return null;
 			return {
-				...(JSON.parse(row.identity) as Identity),
-				state: row.state === null ? undefined : JSON.parse(row.state),
+				identity: JSON.parse(stored.identity) as Identity,
+				state:
+					(await sealer.unseal(stored.state, purpose(stored.subject))) ??
+					undefined,
 			};
 		},
-		async save(identity: Identity): Promise<void> {
-			const { state, ...rest } = identity;
+		/** An identity without `state` keeps the state that is stored. */
+		async save({ state, ...identity }: Identity): Promise<void> {
+			const sealedState =
+				state === undefined
+					? ((await row(identity.subject))?.state ?? null)
+					: await sealer.seal(state, purpose(identity.subject));
 			await db.transaction().execute(async (trx) => {
 				await trx
 					.deleteFrom("oauthIdentities")
@@ -122,12 +179,18 @@ function createIdentityStore(db: Kysely<OAuthDB>) {
 					.insertInto("oauthIdentities")
 					.values({
 						subject: identity.subject,
-						identity: JSON.stringify(rest),
-						state: state === undefined ? null : JSON.stringify(state),
+						identity: JSON.stringify(identity),
+						state: sealedState,
 						updatedAt: Math.floor(Date.now() / 1000),
 					})
 					.execute();
 			});
+		},
+		async remove(subject: string): Promise<void> {
+			await db
+				.deleteFrom("oauthIdentities")
+				.where("subject", "=", subject)
+				.execute();
 		},
 	};
 }
@@ -143,27 +206,44 @@ function accountOf(identity: Identity): Account {
 	};
 }
 
-export function oauthServer<TConfig>(
-	options: OAuthServerOptions<TConfig>,
-): ServiceExtension<"oauth", typeof OAUTH_TABLES, OAuthServerApi> {
+/**
+ * Pass it through the service's `use`, which gives it the config type:
+ * `extensions: (use) => [use(oauthServer({ ... }))]`.
+ */
+export function oauthServer<
+	TConfig,
+	const TResources extends Record<string, OAuthResource>,
+>(
+	options: OAuthServerOptions<TConfig, TResources>,
+): ServiceExtension<
+	"oauth",
+	typeof OAUTH_TABLES,
+	OAuthServerApi<keyof TResources & string>,
+	TConfig
+> {
 	return {
 		name: "oauth",
 		tables: OAUTH_TABLES,
 		setup: (runtime) => {
-			const config = runtime.config as TConfig;
-			const settings = options.settings(config);
-			if (!runtime.baseUrl) {
+			const settings = options.settings(runtime.config);
+			const { identity, baseUrl } = runtime;
+			if (!baseUrl) {
 				throw new Error(
 					`Service "${runtime.serviceId}" uses oauthServer, which needs the baseUrl option.`,
 				);
 			}
-			const baseUrl = runtime.baseUrl;
-			const basePath = new URL(baseUrl).pathname.replace(/\/+$/, "");
+			if (!identity.refresh) {
+				throw new Error(
+					`Service "${runtime.serviceId}" uses oauthServer, which needs an identity provider with refresh().`,
+				);
+			}
+			const refresh = identity.refresh.bind(identity);
+			const basePath = basePathOf(baseUrl);
 			const issuer = `${baseUrl}/oauth`;
 			const issuerPath = `${basePath}/oauth`;
 			const db = runtime.db as Kysely<OAuthDB>;
-			const identities = createIdentityStore(db);
-			const identity: IdentityProvider = runtime.identity;
+			const { cookieKey, stateSealer, jwks } = deriveKeys(settings.secret);
+			const identities = createIdentityStore(db, stateSealer);
 			const allowed = runtime.access;
 			const accessTokenTtl = settings.accessTokenTtl ?? 60 * 60;
 			const refreshTokenTtl = settings.refreshTokenTtl ?? 30 * 24 * 60 * 60;
@@ -180,11 +260,19 @@ export function oauthServer<TConfig>(
 			const findAccount: FindAccount = async (_ctx, sub, token) => {
 				const stored = await identities.load(sub);
 				if (!stored) return undefined;
-				if (token?.kind !== "RefreshToken") return accountOf(stored);
-				const fresh = await identity.refresh(sub, stored.state);
-				if (!fresh || fresh.subject !== sub || !(await allowed(fresh))) {
+				// A reused refresh token must reach the provider's reuse check, which revokes the grant.
+				if (
+					token?.kind !== "RefreshToken" ||
+					(token as { consumed?: unknown }).consumed
+				) {
+					return accountOf(stored.identity);
+				}
+				const fresh = await refresh(sub, stored.state);
+				if (!fresh || fresh.subject !== sub) {
+					await identities.remove(sub);
 					return undefined;
 				}
+				if (!(await allowed(fresh))) return undefined;
 				await identities.save(fresh);
 				return accountOf(fresh);
 			};
@@ -203,18 +291,17 @@ export function oauthServer<TConfig>(
 					),
 				);
 
-			const { cookieKey, jwk } = deriveKeys(settings.secret);
 			const configuration: Configuration = {
 				adapter: createAdapterFactory(db),
 				findAccount,
 				cookies: { keys: [cookieKey] },
-				jwks: { keys: [jwk] },
-				enabledJWA: { idTokenSigningAlgValues: ["EdDSA"] },
+				jwks: { keys: jwks },
+				enabledJWA: { idTokenSigningAlgValues: ["ES256", "EdDSA"] },
 				clientDefaults: {
 					grant_types: ["authorization_code", "refresh_token"],
 					response_types: ["code"],
 					token_endpoint_auth_method: "none",
-					id_token_signed_response_alg: "EdDSA",
+					id_token_signed_response_alg: "ES256",
 				},
 				clientBasedCORS: (_ctx, origin, client) =>
 					origin !== "null" &&
@@ -223,6 +310,7 @@ export function oauthServer<TConfig>(
 					) === true,
 				features: {
 					devInteractions: { enabled: false },
+					dPoP: { enabled: false },
 					registration: { enabled: true },
 					revocation: { enabled: true },
 					resourceIndicators: {
@@ -394,28 +482,32 @@ export function oauthServer<TConfig>(
 			const metadataUrl = (path: string) =>
 				`${baseUrl}/.well-known/oauth-protected-resource${path}`;
 
-			const challenge = (path: string, error?: string) => {
-				const resource = options.resources[path];
+			const deny = (
+				path: string,
+				error?: "invalid_token" | "insufficient_scope",
+				scopes = options.resources[path]?.scopes,
+			) => {
 				const params = [`resource_metadata="${metadataUrl(path)}"`];
-				if (resource?.scopes?.length)
-					params.push(`scope="${resource.scopes.join(" ")}"`);
+				if (scopes?.length) params.push(`scope="${scopes.join(" ")}"`);
 				if (error) params.push(`error="${error}"`);
-				return Response.json(
+				return new APIError(
+					error === "insufficient_scope" ? "FORBIDDEN" : "UNAUTHORIZED",
 					{
-						error: error ?? "unauthorized",
-						message: "Send an OAuth access token as Authorization: Bearer.",
+						code: error ?? "unauthorized",
+						message:
+							error === "insufficient_scope"
+								? "The access token does not have the required scopes."
+								: "Send an OAuth access token as Authorization: Bearer.",
 					},
-					{
-						status: 401,
-						headers: { "www-authenticate": `Bearer ${params.join(", ")}` },
-					},
+					{ "www-authenticate": `Bearer ${params.join(", ")}` },
 				);
 			};
 
-			const authenticate = async (
+			const authorize = async (
 				request: Request,
 				resourcePath: string,
-			): Promise<Authentication> => {
+				requiredScopes: string[] = [],
+			): Promise<OAuthAuthorization> => {
 				const resource = `${baseUrl}${resourcePath}`;
 				if (!resources.has(resource)) {
 					throw new Error(
@@ -425,32 +517,32 @@ export function oauthServer<TConfig>(
 				const [scheme, token] =
 					request.headers.get("authorization")?.split(" ") ?? [];
 				if (scheme?.toLowerCase() !== "bearer" || !token) {
-					return { ok: false, response: challenge(resourcePath) };
+					throw deny(resourcePath);
 				}
 				const accessToken = await provider.AccessToken.find(token);
 				const audience = [accessToken?.aud ?? []].flat();
-				const user =
+				const stored =
 					accessToken && !accessToken.isExpired && audience.includes(resource)
 						? await identities.load(accessToken.accountId)
 						: null;
-				if (!accessToken?.clientId || !user) {
-					return {
-						ok: false,
-						response: challenge(resourcePath, "invalid_token"),
-					};
+				if (!accessToken?.clientId || !stored) {
+					throw deny(resourcePath, "invalid_token");
+				}
+				const scopes = accessToken.scope?.split(" ").filter(Boolean) ?? [];
+				if (requiredScopes.some((scope) => !scopes.includes(scope))) {
+					throw deny(resourcePath, "insufficient_scope", requiredScopes);
 				}
 				return {
-					ok: true,
-					identity: user,
+					identity: stored.identity,
 					clientId: accessToken.clientId,
-					scopes: accessToken.scope?.split(" ").filter(Boolean) ?? [],
+					scopes,
 				};
 			};
 
 			const protectedResourceMetadata =
 				(path: string, resource: OAuthResource) => async (request: Request) =>
 					request.method === "OPTIONS"
-						? new Response(null, { status: 204, headers: CORS })
+						? preflight()
 						: Response.json(
 								{
 									resource: `${baseUrl}${path}`,
@@ -464,7 +556,7 @@ export function oauthServer<TConfig>(
 
 			const serverMetadata = (request: Request) =>
 				request.method === "OPTIONS"
-					? Promise.resolve(new Response(null, { status: 204, headers: CORS }))
+					? Promise.resolve(preflight())
 					: serveProvider(
 							request,
 							new URL(`${issuer}/.well-known/openid-configuration`),
@@ -508,7 +600,7 @@ export function oauthServer<TConfig>(
 				];
 			};
 
-			return { routes, api: { issuer, authenticate } };
+			return { routes, api: { issuer, authorize } };
 		},
 	};
 }

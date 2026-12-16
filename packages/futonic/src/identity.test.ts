@@ -116,6 +116,76 @@ test("the mount path comes from baseUrl, and basePath must agree", async () => {
 		make("http://app.test/api/svc").createHandler({ basePath: "/other" }),
 	).toThrow(/not the path of baseUrl/);
 	expect(() => make().createHandler()).toThrow(/pass baseUrl/);
+	expect(() => make("/api/svc")).toThrow(/"svc": baseUrl "\/api\/svc" must be/);
+	expect(() => make("ftp://app.test/svc")).toThrow(/absolute http/);
+});
+
+test("two routes for the same method and path throw, whatever added them", () => {
+	const make = (
+		endpoints: Parameters<typeof defineService>[0]["endpoints"],
+		extensions?: Parameters<typeof defineService>[0]["extensions"],
+	) =>
+		createFutonicServiceConstructor(
+			defineService({
+				id: "svc",
+				dbSchema: { tables: {} },
+				configSchema: type({}),
+				identity: { enabled: true },
+				extensions,
+				endpoints,
+			}),
+		)({
+			config: {},
+			database: { connection: createSqliteConnection(), provider: "sqlite" },
+			baseUrl: "http://app.test/api/svc",
+			identity: fakeProvider({ identify: 0 }),
+		}).createHandler();
+	const noop = async () => null;
+
+	expect(() =>
+		make((defineEndpoint) => ({
+			a: defineEndpoint("/items/:id", { method: "GET" }, noop),
+			b: defineEndpoint("/items/:itemId", { method: ["POST", "GET"] }, noop),
+		})),
+	).toThrow(/two routes for GET \/items\/:itemId/);
+	expect(() =>
+		make((defineEndpoint) => ({
+			signIn: defineEndpoint("/signin", { method: "*" }, noop),
+		})),
+	).toThrow(/two routes for GET \/signin/);
+	expect(() =>
+		make(
+			(defineEndpoint) => ({
+				whoami: defineEndpoint("/notes/whoami", { method: "GET" }, noop),
+			}),
+			(use) => [use(noteExtension)],
+		),
+	).toThrow(/two routes for GET \/notes\/whoami/);
+	expect(() =>
+		make((defineEndpoint) => ({
+			futonicRoute0: defineEndpoint("/a", { method: "GET" }, noop),
+			futonicRoute1: defineEndpoint("/b", { method: "GET" }, noop),
+		})),
+	).not.toThrow();
+});
+
+test("storage.baseUrl must match baseUrl", () => {
+	const definition = defineService({
+		id: "files",
+		dbSchema: { tables: {} },
+		configSchema: type({}),
+		storage: { enabled: true },
+		endpoints: () => ({}),
+	});
+	const make = (storageBaseUrl: string) =>
+		createFutonicServiceConstructor(definition)({
+			config: {},
+			database: { connection: createSqliteConnection(), provider: "sqlite" },
+			baseUrl: "http://app.test/api/files",
+			storage: { signingKey: "k".repeat(32), baseUrl: storageBaseUrl },
+		});
+	expect(() => make("http://app.test/api/files/")).not.toThrow();
+	expect(() => make("http://cdn.test/files")).toThrow(/Set only baseUrl/);
 });
 
 test("/signin redirects to the host, and keeps only a same-origin returnTo", async () => {
@@ -207,7 +277,7 @@ test("an extension adds tables, routes and an API", async () => {
 		dbSchema: { tables: {} },
 		configSchema: type({}),
 		identity: { enabled: true },
-		extensions: [noteExtension],
+		extensions: (use) => [use(noteExtension)],
 		endpoints: () => ({}),
 	});
 	const schema = generateServiceDrizzleSchema(definition, "sqlite", sqliteCore);
@@ -242,7 +312,7 @@ test("extensions need identity, and their tables must not collide", () => {
 				id: "svc",
 				dbSchema: { tables: {} },
 				configSchema: type({}),
-				extensions: [noteExtension],
+				extensions: (use) => [use(noteExtension)],
 				endpoints: () => ({}),
 			}),
 		),
@@ -258,7 +328,7 @@ test("extensions need identity, and their tables must not collide", () => {
 				},
 				configSchema: type({}),
 				identity: { enabled: true },
-				extensions: [noteExtension],
+				extensions: (use) => [use(noteExtension)],
 				endpoints: () => ({}),
 			}),
 		),
