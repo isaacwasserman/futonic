@@ -2,7 +2,9 @@ import { type } from "arktype";
 import { createClient } from "better-call/client";
 import Database from "better-sqlite3";
 import * as sqliteCore from "drizzle-orm/sqlite-core";
+import { betterAuth } from "./adapters";
 import type { DrizzleBuilders, DrizzleDialect } from "./drizzle";
+import { oauthServer } from "./oauth";
 import {
 	createFutonicServiceConstructor,
 	defineService,
@@ -10,6 +12,12 @@ import {
 } from "./service";
 
 /* IN SERVICE CODEBASE */
+
+const configSchema = type({
+	configVarA: "string",
+	oauthSecret: "string",
+	"admins?": "string[]",
+});
 
 const ticketingDefinition = defineService({
 	id: "ticketing",
@@ -27,13 +35,43 @@ const ticketingDefinition = defineService({
 			},
 		},
 	},
-	configSchema: type({
-		configVarA: "string",
-	}),
+	configSchema,
 	// Declaring `storage` surfaces a typed `ctx.storage`, scoped to this
 	// service's key namespace.
 	storage: { enabled: true },
+	identity: { enabled: true },
+	access: (identity, config) =>
+		config.admins?.includes(identity.subject) ?? true,
+	extensions: (use) => [
+		use(
+			oauthServer({
+				resources: { "/feed": { name: "Ticket feed", scopes: ["tickets"] } },
+				settings: (config) => ({ secret: config.oauthSecret }),
+			}),
+		),
+	],
 	endpoints: (defineEndpoint) => ({
+		myTickets: defineEndpoint(
+			"/tickets/mine",
+			{ method: "GET" },
+			async (ctx) => {
+				const user = await ctx.context.serviceCtx.authorize();
+				return { subject: user.subject };
+			},
+		),
+		// For external OAuth clients: a bearer token, not the host's session.
+		feed: defineEndpoint(
+			"/feed",
+			{ method: "GET", requireRequest: true },
+			async (ctx) => {
+				const { identity } =
+					await ctx.context.serviceCtx.extensions.oauth.authorize(
+						ctx.request,
+						"/feed",
+					);
+				return { subject: identity.subject, tickets: [] };
+			},
+		),
 		createTicket: defineEndpoint(
 			"/tickets",
 			{
@@ -109,22 +147,32 @@ const ticketingDrizzleSchema = (
 /* IN HOST CODEBASE */
 
 const ticketingService = createTicketingService({
-	config: { configVarA: "something" },
+	config: {
+		configVarA: "something",
+		oauthSecret: "dev-oauth-secret-with-at-least-32-chars",
+	},
 	database: { connection: new Database(":memory:"), provider: "sqlite" },
+	baseUrl: "http://localhost/api/ticketing",
+	identity: betterAuth(
+		{
+			api: { getSession: async () => null },
+			$context: Promise.resolve({
+				internalAdapter: { findUserById: async () => null },
+			}),
+		},
+		{ signInUrl: "/login" },
+	),
 	// No `provider` given, so futonic backs storage with the DB-backed default;
 	// it can't sign URLs, so `signingKey`/`baseUrl` are required and presigned
 	// URLs point back at the service's own transfer route.
-	storage: {
-		signingKey: "dev-signing-key",
-		baseUrl: "http://localhost/api/ticketing",
-	},
+	storage: { signingKey: "dev-signing-key" },
 });
 
 // Drizzle tables for migrations, keyed and SQL-named by the service id.
 const drizzleSchema = ticketingDrizzleSchema("sqlite", sqliteCore);
 
-// HTTP entry point: createHandler({ basePath }).handle(request) => Promise<Response>
-const handler = ticketingService.createHandler({ basePath: "/api/ticketing" });
+// HTTP entry point. The mount path comes from `baseUrl`.
+const handler = ticketingService.createHandler();
 
 // Typesafe client — typed from the service's router, called by method + path.
 const client = createClient<typeof ticketingService.router>({

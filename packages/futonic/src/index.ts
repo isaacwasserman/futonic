@@ -1,5 +1,7 @@
 export * from "./db-schema";
 export * from "./drizzle";
+export * from "./extension";
+export * from "./identity";
 export * from "./kysely";
 export * from "./openapi";
 export * from "./result";
