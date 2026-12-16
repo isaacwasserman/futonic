@@ -64,7 +64,6 @@ export type OAuthAuthorization = {
 };
 
 export type OAuthServerApi<TPath extends string = string> = {
-	issuer: string;
 	/**
 	 * Checks the bearer token of a request to the resource at `resourcePath`.
 	 * Throws a 401 (or a 403 when `requiredScopes` are missing) with the
@@ -562,45 +561,43 @@ export function oauthServer<
 							new URL(`${issuer}/.well-known/openid-configuration`),
 						);
 
-			const routes = (): ExtensionRoute[] => {
-				const metadataRoutes = Object.entries(options.resources).flatMap(
-					([path, resource]) => {
-						const handler = protectedResourceMetadata(path, resource);
-						const paths = new Set([
-							`/.well-known/oauth-protected-resource${path}`,
-							`/.well-known/oauth-protected-resource${basePath}${path}`,
-						]);
-						return [...paths].map((routePath) => ({
-							path: routePath,
-							method: METADATA_METHODS,
-							handler,
-						}));
-					},
-				);
-				return [
-					{
-						path: "/oauth/interaction/:uid",
-						method: ["GET", "POST"],
-						handler: interaction,
-					},
-					{
-						path: "/oauth/**",
-						method: ["GET", "POST", "PUT", "DELETE", "OPTIONS"],
-						handler: (request) => serveProvider(request),
-					},
-					...metadataRoutes,
-					...[
-						`/.well-known/oauth-authorization-server${issuerPath}`,
-						`/.well-known/openid-configuration${issuerPath}`,
-					].map((path) => ({
-						path,
+			const metadataRoutes = Object.entries(options.resources).flatMap(
+				([path, resource]) => {
+					const handler = protectedResourceMetadata(path, resource);
+					const paths = new Set([
+						`/.well-known/oauth-protected-resource${path}`,
+						`/.well-known/oauth-protected-resource${basePath}${path}`,
+					]);
+					return [...paths].map((routePath) => ({
+						path: routePath,
 						method: METADATA_METHODS,
-						handler: serverMetadata,
-					})),
-				];
-			};
+						handler,
+					}));
+				},
+			);
+			const routes: ExtensionRoute[] = [
+				{
+					path: "/oauth/interaction/:uid",
+					method: ["GET", "POST"],
+					handler: interaction,
+				},
+				{
+					path: "/oauth/**",
+					method: ["GET", "POST", "PUT", "DELETE", "OPTIONS"],
+					handler: (request) => serveProvider(request),
+				},
+				...metadataRoutes,
+				...[
+					`/.well-known/oauth-authorization-server${issuerPath}`,
+					`/.well-known/openid-configuration${issuerPath}`,
+				].map((path) => ({
+					path,
+					method: METADATA_METHODS,
+					handler: serverMetadata,
+				})),
+			];
 
-			return { routes, api: { issuer, authorize } };
+			return { routes, api: { authorize } };
 		},
 	};
 }

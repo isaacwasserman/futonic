@@ -1042,7 +1042,7 @@ export function createFutonicServiceConstructor<
 				}
 				requestRoutes.push(
 					...extensionInstances.flatMap(
-						({ instance }) => instance.routes?.(basePath) ?? [],
+						({ instance }) => instance.routes ?? [],
 					),
 				);
 				if (transferRoute) {

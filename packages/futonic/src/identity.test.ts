@@ -253,13 +253,12 @@ const noteExtension: ServiceExtension<
 		},
 	},
 	setup: ({ db, identity }) => ({
-		routes: (basePath) => [
+		routes: [
 			{
 				path: "/notes/whoami",
 				method: "GET",
 				handler: async (request) =>
 					Response.json({
-						basePath,
 						subject: (await identity.identify(request))?.subject ?? null,
 					}),
 			},
@@ -299,10 +298,7 @@ test("an extension adds tables, routes and an API", async () => {
 			headers: { "x-user": "alice" },
 		}),
 	);
-	expect(await response.json()).toEqual({
-		basePath: "/api/svc",
-		subject: "alice",
-	});
+	expect(await response.json()).toEqual({ subject: "alice" });
 });
 
 test("extensions need identity, and their tables must not collide", () => {

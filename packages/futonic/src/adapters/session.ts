@@ -1,8 +1,4 @@
-import {
-	type Identity,
-	type IdentityProvider,
-	redirectToSignIn,
-} from "../identity";
+import type { Identity, IdentityProvider } from "../identity";
 
 export type SignInUrl =
 	| string
@@ -25,12 +21,17 @@ export function session<TOptions extends SessionIdentityOptions>(
 	return {
 		identify: options.identify,
 		refresh: options.refresh,
-		signIn: (request, returnTo) =>
-			redirectToSignIn(
-				request,
-				options.signInUrl,
-				returnTo,
-				options.returnToParam,
-			),
+		signIn: (request, returnTo) => {
+			const { signInUrl } = options;
+			let location: string;
+			if (typeof signInUrl === "function") {
+				location = signInUrl(request, returnTo);
+			} else {
+				const url = new URL(signInUrl, request.url);
+				url.searchParams.set(options.returnToParam ?? "returnTo", returnTo);
+				location = url.href;
+			}
+			return new Response(null, { status: 302, headers: { location } });
+		},
 	};
 }

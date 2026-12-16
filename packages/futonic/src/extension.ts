@@ -5,13 +5,7 @@ import type { Kysely } from "kysely";
 import type { TableDefinition } from "./db-schema";
 import type { Identity, IdentityProvider } from "./identity";
 import type { DatabaseProvider } from "./kysely";
-
-type ExtensionLogger = {
-	info: (...args: unknown[]) => void;
-	warn: (...args: unknown[]) => void;
-	error: (...args: unknown[]) => void;
-	debug: (...args: unknown[]) => void;
-};
+import type { Logger } from "./service";
 
 /**
  * A route an extension serves. `path` is relative to the service's base path;
@@ -38,12 +32,11 @@ export interface ExtensionRuntime<TConfig = unknown> {
 	access: (identity: Identity) => Promise<boolean>;
 	/** The host's `baseUrl` for the service mount, without a trailing slash. */
 	baseUrl?: string;
-	logger: ExtensionLogger;
+	logger: Logger;
 }
 
 export interface ExtensionInstance<TApi> {
-	/** Called by `createHandler` with its base path (`""` at the root). */
-	routes?: (basePath: string) => ExtensionRoute[];
+	routes?: ExtensionRoute[];
 	api: TApi;
 }
 

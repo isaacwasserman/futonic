@@ -1,3 +1,5 @@
+import type { ExtensionRoute } from "./extension";
+
 /** The host's identity contract: who the user is. Futonic never decides access. */
 
 export interface Identity {
@@ -12,13 +14,6 @@ export interface Identity {
 	state?: unknown;
 }
 
-/** A route an identity provider needs, relative to the service's base path. */
-export interface IdentityRoute {
-	path: string;
-	method: "GET" | "POST";
-	handler: (request: Request) => Promise<Response>;
-}
-
 export interface IdentityProvider {
 	/** Who sent this request, or null when nobody is signed in. */
 	identify(request: Request): Promise<Identity | null>;
@@ -29,7 +24,7 @@ export interface IdentityProvider {
 	 * Needed by `oauthServer()`, which re-checks the user at each token refresh.
 	 */
 	refresh?(subject: string, state?: unknown): Promise<Identity | null>;
-	routes?: IdentityRoute[];
+	routes?: ExtensionRoute[];
 }
 
 export type RefreshableIdentityProvider = IdentityProvider &
@@ -51,22 +46,4 @@ export function sameOriginUrl(
 		} catch {}
 	}
 	return new URL(fallback, base).href;
-}
-
-/** A 302 to the host's sign-in page, with `returnTo` in the query. */
-export function redirectToSignIn(
-	request: Request,
-	signInUrl: string | ((request: Request, returnTo: string) => string),
-	returnTo: string,
-	returnToParam = "returnTo",
-): Response {
-	let location: string;
-	if (typeof signInUrl === "function") {
-		location = signInUrl(request, returnTo);
-	} else {
-		const url = new URL(signInUrl, request.url);
-		url.searchParams.set(returnToParam, returnTo);
-		location = url.href;
-	}
-	return new Response(null, { status: 302, headers: { location } });
 }

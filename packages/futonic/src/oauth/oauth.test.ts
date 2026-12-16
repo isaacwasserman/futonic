@@ -91,6 +91,16 @@ defineService({
 	endpoints: () => ({}),
 });
 
+function query({ connection }: Setup, sql: string) {
+	return (
+		connection as unknown as {
+			prepare: (sql: string) => { all: () => Record<string, string>[] };
+		}
+	)
+		.prepare(sql)
+		.all();
+}
+
 async function rejection(promise: Promise<unknown>): Promise<APIError> {
 	try {
 		await promise;
@@ -347,24 +357,12 @@ test("DCR, sign-in, consent, code, token and bearer checks", async () => {
 		'error="insufficient_scope"',
 	);
 
-	const rows = (
-		app.connection as unknown as {
-			prepare: (sql: string) => { all: () => Record<string, string>[] };
-		}
-	)
-		.prepare("select key, payload from svc_oauth_records")
-		.all();
+	const rows = query(app, "select key, payload from svc_oauth_records");
 	const stored = JSON.stringify(rows);
 	expect(stored).not.toContain(tokens.access_token);
 	expect(stored).not.toContain(tokens.refresh_token);
 
-	const identities = (
-		app.connection as unknown as {
-			prepare: (sql: string) => { all: () => Record<string, string>[] };
-		}
-	)
-		.prepare("select state from svc_oauth_identities")
-		.all();
+	const identities = query(app, "select state from svc_oauth_identities");
 	expect(identities).toHaveLength(1);
 	expect(JSON.stringify(identities)).not.toContain("upstream-alice");
 });
