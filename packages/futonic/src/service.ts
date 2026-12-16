@@ -108,12 +108,15 @@ export type ServiceContext<
 	TDb,
 	TStorage = undefined,
 	TIdentity = false,
+	TExtensionApis = Record<never, never>,
 > = {
 	db: TDb;
 	/** The SQL dialect of the host's database, for queries that differ per dialect. */
 	dialect: DatabaseProvider;
 	config: TConfig;
 	logger: Logger;
+	/** Each extension's API, under the extension's name. */
+	extensions: TExtensionApis;
 } & (TStorage extends FutonicStorage
 	? { storage: TStorage }
 	: Record<never, never>) &
@@ -130,10 +133,17 @@ export type ServiceMiddleware<
 	TDb,
 	TStorage = undefined,
 	TIdentity = false,
+	TExtensionApis = Record<never, never>,
 > = Middleware<
 	// biome-ignore lint/suspicious/noExplicitAny: matches better-call's own middleware handler signature
 	(inputCtx: Record<string, any>) => Promise<{
-		serviceCtx: ServiceContext<TConfig, TDb, TStorage, TIdentity>;
+		serviceCtx: ServiceContext<
+			TConfig,
+			TDb,
+			TStorage,
+			TIdentity,
+			TExtensionApis
+		>;
 	}>
 >;
 
@@ -150,17 +160,21 @@ function requestOf(ctx: {
 }
 
 /** Builds the middleware instance that injects the resolved service context. */
-function createServiceMiddleware<TConfig, TDb, TStorage, TIdentity>(
-	serviceCtx: ServiceContext<TConfig, TDb, TStorage>,
+function createServiceMiddleware<
+	TConfig,
+	TDb,
+	TStorage,
+	TIdentity,
+	TExtensionApis,
+>(
+	serviceCtx: ServiceContext<TConfig, TDb, TStorage, false, TExtensionApis>,
 	identity: IdentityProvider | undefined,
-): ServiceMiddleware<TConfig, TDb, TStorage, TIdentity> {
+): ServiceMiddleware<TConfig, TDb, TStorage, TIdentity, TExtensionApis> {
+	type Ctx = ServiceContext<TConfig, TDb, TStorage, TIdentity, TExtensionApis>;
 	if (!identity) {
-		return createMiddleware(async () => ({ serviceCtx })) as ServiceMiddleware<
-			TConfig,
-			TDb,
-			TStorage,
-			TIdentity
-		>;
+		return createMiddleware(async () => ({
+			serviceCtx: serviceCtx as Ctx,
+		}));
 	}
 	return createMiddleware(async (ctx) => {
 		const request = requestOf(ctx);
@@ -170,10 +184,7 @@ function createServiceMiddleware<TConfig, TDb, TStorage, TIdentity>(
 			return resolved;
 		};
 		return {
-			serviceCtx: {
-				...serviceCtx,
-				identity: resolveIdentity,
-			} as ServiceContext<TConfig, TDb, TStorage, TIdentity>,
+			serviceCtx: { ...serviceCtx, identity: resolveIdentity } as Ctx,
 		};
 	});
 }
@@ -200,6 +211,7 @@ export type DefineEndpoint<
 	TDb,
 	TStorage = undefined,
 	TIdentity = false,
+	TExtensionApis = Record<never, never>,
 > = <
 	Path extends string,
 	Method extends HTTPMethod | HTTPMethod[] | "*",
@@ -243,10 +255,18 @@ export type DefineEndpoint<
 			Method,
 			BodySchema,
 			QuerySchema,
-			[ServiceMiddleware<TConfig, TDb, TStorage, TIdentity>],
+			[ServiceMiddleware<TConfig, TDb, TStorage, TIdentity, TExtensionApis>],
 			ReqHeaders,
 			ReqRequest,
-			{ serviceCtx: ServiceContext<TConfig, TDb, TStorage, TIdentity> },
+			{
+				serviceCtx: ServiceContext<
+					TConfig,
+					TDb,
+					TStorage,
+					TIdentity,
+					TExtensionApis
+				>;
+			},
 			Meta
 		>,
 	) => Promise<InferEndpointResult<OutputSchema, R>>,
@@ -255,7 +275,7 @@ export type DefineEndpoint<
 	Method,
 	ResolveBodyInput<BodySchema, Meta>,
 	ResolveQueryInput<QuerySchema, Meta>,
-	[ServiceMiddleware<TConfig, TDb, TStorage, TIdentity>],
+	[ServiceMiddleware<TConfig, TDb, TStorage, TIdentity, TExtensionApis>],
 	Awaited<InferEndpointResult<OutputSchema, R>>,
 	ResolveMetaInput<Meta>,
 	ResolveErrorInput<ErrorSchema, Meta>
@@ -264,15 +284,22 @@ export type DefineEndpoint<
 // --- Service methods ------------------------------------------------------
 
 /** A service method implementation, with access to the service context. */
-export type ServiceMethodImpl<TConfig, TDb, TStorage, TInput, TOutput> = (
+export type ServiceMethodImpl<
+	TConfig,
+	TDb,
+	TStorage,
+	TInput,
+	TOutput,
+	TExtensionApis = Record<never, never>,
+> = (
 	input: TInput,
-	ctx: ServiceContext<TConfig, TDb, TStorage>,
+	ctx: ServiceContext<TConfig, TDb, TStorage, false, TExtensionApis>,
 ) => Promise<TOutput>;
 
 // The context carries `storage` so an impl requiring it stays assignable to
 // this constraint; impls that ignore storage are assignable too (extra prop).
 // biome-ignore lint/suspicious/noExplicitAny: broad context for the method constraint
-type AnyMethodContext = ServiceContext<any, any, FutonicStorage>;
+type AnyMethodContext = ServiceContext<any, any, FutonicStorage, false, any>;
 
 export type AnyServiceMethodImpl = (
 	input: never,
@@ -283,12 +310,21 @@ export type AnyServiceMethodImpl = (
  * The helper passed to the `serviceMethods` factory. It's an identity function
  * at runtime, but as a generic it captures each method's input/output types.
  */
-export type ServiceMethodBuilder<TConfig, TDb, TStorage = undefined> = <
-	TInput,
-	TOutput,
->(
-	impl: ServiceMethodImpl<TConfig, TDb, TStorage, TInput, TOutput>,
-) => ServiceMethodImpl<TConfig, TDb, TStorage, TInput, TOutput>;
+export type ServiceMethodBuilder<
+	TConfig,
+	TDb,
+	TStorage = undefined,
+	TExtensionApis = Record<never, never>,
+> = <TInput, TOutput>(
+	impl: ServiceMethodImpl<
+		TConfig,
+		TDb,
+		TStorage,
+		TInput,
+		TOutput,
+		TExtensionApis
+	>,
+) => ServiceMethodImpl<TConfig, TDb, TStorage, TInput, TOutput, TExtensionApis>;
 
 /** Resolves an authored method impl to the context-free method on the service. */
 export type ResolveServiceMethods<
@@ -341,7 +377,8 @@ export type ServiceDefinition<
 			TConfig,
 			KyselyFromServiceDBSchema<TDBSchema>,
 			StorageOf<TStorageDecl>,
-			IdentityOf<TIdentityDecl>
+			IdentityOf<TIdentityDecl>,
+			ExtensionApis<TExtensions>
 		>,
 	) => TEndpoints;
 	/**
@@ -353,7 +390,8 @@ export type ServiceDefinition<
 		define: ServiceMethodBuilder<
 			TConfig,
 			KyselyFromServiceDBSchema<TDBSchema>,
-			StorageOf<TStorageDecl>
+			StorageOf<TStorageDecl>,
+			ExtensionApis<TExtensions>
 		>,
 	) => TServiceMethods;
 };
@@ -706,16 +744,34 @@ export function createFutonicServiceConstructor<
 			});
 		}
 
+		const extensionInstances = extensions.map((extension) => ({
+			name: extension.name,
+			instance: extension.setup({
+				serviceId: definition.id,
+				config,
+				db,
+				dialect: provider,
+				identity: identity as IdentityProvider,
+				logger,
+			}),
+		}));
+		const extensionApis = Object.fromEntries(
+			extensionInstances.map(({ name, instance }) => [name, instance.api]),
+		) as ExtensionApis<TExtensions>;
+
 		const serviceCtx = {
 			db,
 			dialect: provider,
 			config,
 			logger,
+			extensions: extensionApis,
 			...(storage ? { storage } : {}),
 		} as ServiceContext<
 			TConfig,
 			KyselyFromServiceDBSchema<TDBSchema>,
-			StorageOf<TStorageDecl>
+			StorageOf<TStorageDecl>,
+			false,
+			ExtensionApis<TExtensions>
 		>;
 
 		const baseDefineEndpoint = createEndpoint.create({
@@ -742,31 +798,19 @@ export function createFutonicServiceConstructor<
 			TConfig,
 			KyselyFromServiceDBSchema<TDBSchema>,
 			StorageOf<TStorageDecl>,
-			IdentityOf<TIdentityDecl>
+			IdentityOf<TIdentityDecl>,
+			ExtensionApis<TExtensions>
 		>;
 		const endpoints = authored.endpoints(defineEndpoint);
 
-		const extensionInstances = extensions.map((extension) => ({
-			name: extension.name,
-			instance: extension.setup({
-				serviceId: definition.id,
-				config,
-				db,
-				dialect: provider,
-				identity: identity as IdentityProvider,
-				logger,
-			}),
-		}));
-		const extensionApis = Object.fromEntries(
-			extensionInstances.map(({ name, instance }) => [name, instance.api]),
-		) as ExtensionApis<TExtensions>;
 		const router = createRouter(endpoints, { openapi: { disabled: true } });
 
 		const define = ((impl: AnyServiceMethodImpl) =>
 			impl) as unknown as ServiceMethodBuilder<
 			TConfig,
 			KyselyFromServiceDBSchema<TDBSchema>,
-			StorageOf<TStorageDecl>
+			StorageOf<TStorageDecl>,
+			ExtensionApis<TExtensions>
 		>;
 		const methodImpls = (authored.serviceMethods?.(define) ?? {}) as Record<
 			string,

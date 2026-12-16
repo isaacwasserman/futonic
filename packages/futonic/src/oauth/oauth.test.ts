@@ -31,7 +31,21 @@ const definition = defineService({
 			}),
 		}),
 	],
-	endpoints: () => ({}),
+	endpoints: (defineEndpoint) => ({
+		mcp: defineEndpoint(
+			"/mcp",
+			{ method: ["GET", "POST"], disableBody: true, requireRequest: true },
+			async (ctx) => {
+				const { oauth } = ctx.context.serviceCtx.extensions;
+				const auth = await oauth.authenticate(ctx.request, "/mcp");
+				if (!auth.ok) return auth.response;
+				return Response.json({
+					subject: auth.identity.subject,
+					body: await ctx.request.text(),
+				});
+			},
+		),
+	}),
 });
 
 function setup() {
@@ -217,6 +231,31 @@ test("serves protected resource and authorization server metadata", async () => 
 	expect(body.issuer).toBe(`${BASE}/oauth`);
 	expect(body.registration_endpoint).toBe(`${BASE}/oauth/reg`);
 	expect(body.code_challenge_methods_supported).toEqual(["S256"]);
+});
+
+test("an endpoint serves a protected resource through ctx.extensions", async () => {
+	const app = setup();
+	const { tokens } = await signInAndGetTokens(app);
+	const call = (headers: Record<string, string>) =>
+		app.handler.handle(
+			new Request(`${BASE}/mcp`, {
+				method: "POST",
+				headers,
+				body: '{"jsonrpc":"2.0"}',
+			}),
+		);
+
+	const ok = await call({ authorization: `Bearer ${tokens.access_token}` });
+	expect(await ok.json()).toEqual({
+		subject: "alice",
+		body: '{"jsonrpc":"2.0"}',
+	});
+
+	const anonymous = await call({});
+	expect(anonymous.status).toBe(401);
+	expect(anonymous.headers.get("www-authenticate")).toContain(
+		"resource_metadata=",
+	);
 });
 
 test("DCR, sign-in, consent, code, token and bearer checks", async () => {

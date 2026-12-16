@@ -89,8 +89,8 @@ export const ticketingDefinition = defineService({
   ],
 
   // HTTP endpoints. `defineEndpoint` already carries the service middleware, so
-  // handlers read `ctx.context.serviceCtx` — typed `{ db, dialect, config, logger }`,
-  // plus `storage` and `identity` for services that declare them.
+  // handlers read `ctx.context.serviceCtx` — typed `{ db, dialect, config, logger,
+  // extensions }`, plus `storage` and `identity` for services that declare them.
   endpoints: (defineEndpoint) => ({
     createTicket: defineEndpoint(
       "/tickets",
@@ -362,12 +362,19 @@ oidc({
 
 Under the service's base path it serves `/oauth/*` (dynamic client registration, PKCE S256, resource indicators, refresh token rotation, revocation) and `/.well-known/oauth-protected-resource/<resource>`. Sign-in goes to the host through the identity provider, then the user sees a consent page on each authorization. `access` runs at authorization and again at each refresh, after the provider's `refresh(subject)`, so a removed user loses access within one access-token lifetime. Access tokens are opaque, bound to the resource URL, and stored only as hashes in the service's `oauth_records` table.
 
-Check the bearer token of a request to a protected resource with `authenticate`:
+Serve a protected resource as an ordinary endpoint. Extensions are on `ctx.context.serviceCtx.extensions` (and on `service.extensions` for host code):
 
 ```ts
-const result = await ticketing.extensions.oauth.authenticate(request, "/mcp");
-if (!result.ok) return result.response; // 401 with the WWW-Authenticate challenge
-result.identity; // who the token was issued to
+mcp: defineEndpoint(
+  "/mcp",
+  { method: ["GET", "POST"], disableBody: true, requireRequest: true },
+  async (ctx) => {
+    const { oauth } = ctx.context.serviceCtx.extensions;
+    const auth = await oauth.authenticate(ctx.request, "/mcp");
+    if (!auth.ok) return auth.response; // 401 with the WWW-Authenticate challenge
+    return mcpHandlerFor(auth.identity).fetch(ctx.request); // your MCP server
+  },
+),
 ```
 
 Some clients look for metadata at the root of the host, outside the base path (`/.well-known/oauth-authorization-server/api/ticketing/oauth` and `/.well-known/oauth-protected-resource/api/ticketing/mcp`). Send those paths to the same handler, and it answers them.
