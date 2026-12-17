@@ -13,7 +13,7 @@ import {
 	DEFAULT_MAX_UPLOAD_BYTES,
 	shimSignedUrls,
 	withUploadSizeCeiling,
-} from "./presigned-shim";
+} from "./presigned-shim.js";
 
 const endpoint = process.env.S3_TEST_ENDPOINT;
 

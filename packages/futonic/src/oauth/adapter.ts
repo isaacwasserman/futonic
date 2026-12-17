@@ -3,7 +3,7 @@
 import { createHash } from "node:crypto";
 import type { Kysely } from "kysely";
 import type { Adapter, AdapterPayload } from "oidc-provider";
-import type { OAuthDB, OAuthRecordRow } from "./tables";
+import type { OAuthDB, OAuthRecordRow } from "./tables.js";
 
 /** Models whose id is a bearer secret: the table keeps only its hash. */
 const SECRET_MODELS = new Set([

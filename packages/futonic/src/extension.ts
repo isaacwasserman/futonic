@@ -2,10 +2,10 @@
 
 import type { HTTPMethod } from "better-call";
 import type { Kysely } from "kysely";
-import type { TableDefinition } from "./db-schema";
-import type { Identity, IdentityProvider } from "./identity";
-import type { DatabaseProvider } from "./kysely";
-import type { Logger } from "./service";
+import type { TableDefinition } from "./db-schema.js";
+import type { Identity, IdentityProvider } from "./identity.js";
+import type { DatabaseProvider } from "./kysely.js";
+import type { Logger } from "./service.js";
 
 /**
  * A route an extension serves. `path` is relative to the service's base path;

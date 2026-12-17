@@ -3,8 +3,11 @@ import { getTableColumns, getTableName } from "drizzle-orm";
 import { getTableConfig as getMysqlTableConfig } from "drizzle-orm/mysql-core";
 import { getTableConfig as getPgTableConfig } from "drizzle-orm/pg-core";
 import { getTableConfig as getSqliteTableConfig } from "drizzle-orm/sqlite-core";
-import { generateDrizzleSchema, generateStorageDrizzleSchema } from "./drizzle";
-import { drizzleFor } from "./test-helpers";
+import {
+	generateDrizzleSchema,
+	generateStorageDrizzleSchema,
+} from "./drizzle.js";
+import { drizzleFor } from "./test-helpers.js";
 
 const schema = {
 	tables: {

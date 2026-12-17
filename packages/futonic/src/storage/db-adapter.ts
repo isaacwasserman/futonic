@@ -23,8 +23,8 @@ import {
 	type DatabaseConnection,
 	type DatabaseProvider,
 	createDialect,
-} from "../kysely";
-import type { FutonicStorageAdapter } from "./types";
+} from "../kysely.js";
+import type { FutonicStorageAdapter } from "./types.js";
 
 const DEFAULT_CONTENT_TYPE = "application/octet-stream";
 const MAX_PAGE_SIZE = 1000;

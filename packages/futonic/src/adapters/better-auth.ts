@@ -1,5 +1,5 @@
-import type { Identity, RefreshableIdentityProvider } from "../identity";
-import { type SignInUrl, session } from "./session";
+import type { Identity, RefreshableIdentityProvider } from "../identity.js";
+import { type SignInUrl, session } from "./session.js";
 
 type BetterAuthUser = {
 	id: string;

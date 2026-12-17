@@ -13,7 +13,8 @@
     "test": "bun run --filter futonic test",
     "typecheck": "bun run --cwd packages/futonic typecheck",
     "lint": "bun run --cwd packages/futonic lint",
-    "format": "bun run --cwd packages/futonic format"
+    "format": "bun run --cwd packages/futonic format",
+    "check:exports": "bun run --cwd packages/futonic check:exports"
   },
   "devDependencies": {
     "@changesets/cli": "^2.30.0"

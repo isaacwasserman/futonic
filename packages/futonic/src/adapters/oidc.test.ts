@@ -1,7 +1,7 @@
 import { afterAll, expect, test } from "bun:test";
 import Provider from "oidc-provider";
-import { fromNode, toNode } from "../oauth/bridge";
-import { oidc } from "./oidc";
+import { fromNode, toNode } from "../oauth/bridge.js";
+import { oidc } from "./oidc.js";
 
 const users = new Set(["alice"]);
 let handler: (request: Request) => Promise<Response> = async () =>

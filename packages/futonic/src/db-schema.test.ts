@@ -3,7 +3,7 @@ import type {
 	ColumnDefinition,
 	ServiceDBSchema,
 	TableDefinition,
-} from "./db-schema";
+} from "./db-schema.js";
 
 // db-schema is a types-only module; these assertions exercise the type shapes
 // via `satisfies` (compile-time) plus a trivial runtime check.

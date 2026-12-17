@@ -1,2 +1,2 @@
-export * from "./better-auth";
-export * from "./session";
+export * from "./better-auth.js";
+export * from "./session.js";

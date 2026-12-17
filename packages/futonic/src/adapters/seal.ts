@@ -1,6 +1,6 @@
 /** AES-GCM sealing of small JSON values for cookies, keyed by a host secret. */
 
-import { assertSecret, fromBase64Url, toBase64Url } from "../internal";
+import { assertSecret, fromBase64Url, toBase64Url } from "../internal.js";
 
 const encoder = new TextEncoder();
 

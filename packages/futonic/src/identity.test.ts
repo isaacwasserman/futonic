@@ -1,15 +1,15 @@
 import { expect, test } from "bun:test";
 import { type } from "arktype";
 import * as sqliteCore from "drizzle-orm/sqlite-core";
-import { betterAuth, session } from "./adapters";
-import type { ServiceExtension } from "./extension";
-import type { Identity, IdentityProvider } from "./identity";
+import { betterAuth, session } from "./adapters/index.js";
+import type { ServiceExtension } from "./extension.js";
+import type { Identity, IdentityProvider } from "./identity.js";
 import {
 	createFutonicServiceConstructor,
 	defineService,
 	generateServiceDrizzleSchema,
-} from "./service";
-import { createSqliteConnection } from "./test-helpers";
+} from "./service.js";
+import { createSqliteConnection } from "./test-helpers.js";
 
 const alice: Identity = { subject: "alice", email: "a@x.test", claims: {} };
 

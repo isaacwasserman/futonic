@@ -1,14 +1,14 @@
 import { expect, test } from "bun:test";
 import { getTableName } from "drizzle-orm";
 import { Kysely, sql } from "kysely";
-import type { ServiceDBSchema } from "./db-schema";
-import { generateDrizzleSchema } from "./drizzle";
+import type { ServiceDBSchema } from "./db-schema.js";
+import { generateDrizzleSchema } from "./drizzle.js";
 import {
 	type DatabaseConnection,
 	type KyselyFromServiceDBSchema,
 	createKysely,
-} from "./kysely";
-import { createSqliteConnection, drizzleFor } from "./test-helpers";
+} from "./kysely.js";
+import { createSqliteConnection, drizzleFor } from "./test-helpers.js";
 
 test("returns a Kysely bound to the sqlite connection that runs queries", async () => {
 	const db = createKysely<ServiceDBSchema>(createSqliteConnection(), "sqlite");

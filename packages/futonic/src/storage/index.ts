@@ -1,2 +1,2 @@
-export * from "./presigned-shim";
-export * from "./types";
+export * from "./presigned-shim.js";
+export * from "./types.js";

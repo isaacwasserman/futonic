@@ -19,18 +19,18 @@ import Provider, {
 	errors,
 	interactionPolicy,
 } from "oidc-provider";
-import { type Sealer, createSealer } from "../adapters/seal";
+import { type Sealer, createSealer } from "../adapters/seal.js";
 import type {
 	ExtensionMethod,
 	ExtensionRoute,
 	ServiceExtension,
-} from "../extension";
-import type { Identity } from "../identity";
-import { assertSecret, basePathOf, toBase64Url } from "../internal";
-import { createAdapterFactory } from "./adapter";
-import { fromNode, toNode } from "./bridge";
-import { consentPage, errorPage } from "./pages";
-import { OAUTH_TABLES, type OAuthDB } from "./tables";
+} from "../extension.js";
+import type { Identity } from "../identity.js";
+import { assertSecret, basePathOf, toBase64Url } from "../internal.js";
+import { createAdapterFactory } from "./adapter.js";
+import { fromNode, toNode } from "./bridge.js";
+import { consentPage, errorPage } from "./pages.js";
+import { OAUTH_TABLES, type OAuthDB } from "./tables.js";
 
 export type OAuthServerSettings = {
 	/** Key material for cookies and signing keys; at least 32 characters. Keep it stable. */
@@ -624,4 +624,4 @@ export function oauthServer<
 	};
 }
 
-export { OAUTH_TABLES } from "./tables";
+export { OAUTH_TABLES } from "./tables.js";

@@ -9,7 +9,7 @@ import type {
 	IndexDefinition,
 	ServiceDBSchema,
 	TableDefinition,
-} from "./db-schema";
+} from "./db-schema.js";
 
 /** Dialect identifier, aligned with the codebase's database provider. */
 export type DrizzleDialect = "pg" | "mysql" | "sqlite";

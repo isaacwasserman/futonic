@@ -12,8 +12,8 @@ import type {
 	UploadOptions,
 	UrlOptions,
 } from "files-sdk";
-import { fromBase64Url, toBase64Url } from "../internal";
-import type { FutonicStorageAdapter } from "./types";
+import { fromBase64Url, toBase64Url } from "../internal.js";
+import type { FutonicStorageAdapter } from "./types.js";
 
 const DEFAULT_PATH = "/_storage";
 /** Matches the default the signing adapters use when `expiresIn` is omitted. */
