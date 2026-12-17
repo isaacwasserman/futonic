@@ -1,5 +1,11 @@
 # futonic
 
+## 0.4.2
+
+### Patch Changes
+
+- fdf279e: The OAuth consent page now shows each requested scope one time. Before, a resource scope was shown two times.
+
 ## 0.4.1
 
 ### Patch Changes
