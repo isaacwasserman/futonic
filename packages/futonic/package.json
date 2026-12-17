@@ -12,28 +12,28 @@
   "types": "./dist/index.d.ts",
   "exports": {
     ".": {
-      "types": "./dist/index.d.ts",
-      "import": "./dist/index.js"
+      "import": "./dist/index.js",
+      "types": "./dist/index.d.ts"
     },
     "./client": {
-      "types": "./dist/client.d.ts",
-      "import": "./dist/client.js"
+      "import": "./dist/client.js",
+      "types": "./dist/client.d.ts"
     },
     "./drizzle": {
-      "types": "./dist/drizzle.d.ts",
-      "import": "./dist/drizzle.js"
+      "import": "./dist/drizzle.js",
+      "types": "./dist/drizzle.d.ts"
     },
     "./identity": {
-      "types": "./dist/adapters/index.d.ts",
-      "import": "./dist/adapters/index.js"
+      "import": "./dist/adapters/index.js",
+      "types": "./dist/adapters/index.d.ts"
     },
     "./oidc": {
-      "types": "./dist/adapters/oidc.d.ts",
-      "import": "./dist/adapters/oidc.js"
+      "import": "./dist/adapters/oidc.js",
+      "types": "./dist/adapters/oidc.d.ts"
     },
     "./oauth": {
-      "types": "./dist/oauth/index.d.ts",
-      "import": "./dist/oauth/index.js"
+      "import": "./dist/oauth/index.js",
+      "types": "./dist/oauth/index.d.ts"
     }
   },
   "scripts": {
