@@ -21,7 +21,7 @@ import type {
 	ColumnDefinition,
 	ServiceDBSchema,
 	TableDefinition,
-} from "./db-schema";
+} from "./db-schema.js";
 
 type ScalarColumnType<C extends ColumnDefinition> = C["type"] extends "string"
 	? string

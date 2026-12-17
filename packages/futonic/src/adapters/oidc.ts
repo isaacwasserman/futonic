@@ -5,9 +5,9 @@ import {
 	type Identity,
 	type RefreshableIdentityProvider,
 	sameOriginUrl,
-} from "../identity";
-import { basePathOf } from "../internal";
-import { createSealer, readCookie, serializeCookie } from "./seal";
+} from "../identity.js";
+import { basePathOf } from "../internal.js";
+import { createSealer, readCookie, serializeCookie } from "./seal.js";
 
 export type OidcIdentityOptions = {
 	/** The host's issuer URL. */

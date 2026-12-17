@@ -19,7 +19,7 @@ import {
 	createRouter,
 } from "better-call";
 import { Files } from "files-sdk";
-import type { ServiceDBSchema, TableDefinition } from "./db-schema";
+import type { ServiceDBSchema, TableDefinition } from "./db-schema.js";
 import {
 	type DrizzleBuilders,
 	type DrizzleDialect,
@@ -28,33 +28,34 @@ import {
 	generateDrizzleSchema,
 	generateStorageDrizzleSchema,
 	storageTableName,
-} from "./drizzle";
+} from "./drizzle.js";
 import type {
 	AnyServiceExtension,
 	ExtensionApis,
 	ExtensionRoute,
 	ExtensionTables,
 	UseExtension,
-} from "./extension";
+} from "./extension.js";
 import {
 	type Identity,
 	type IdentityOptions,
 	type IdentityProvider,
 	sameOriginUrl,
-} from "./identity";
-import { basePathOf } from "./internal";
+} from "./identity.js";
+import { basePathOf } from "./internal.js";
 import {
 	type DatabaseConnection,
 	type DatabaseProvider,
 	type KyselyFromServiceDBSchema,
 	createKysely,
-} from "./kysely";
+} from "./kysely.js";
 import {
 	OUTPUT_METADATA_KEY,
 	type OpenApiOptions,
 	generateOpenApiDocument,
 	openApiReferenceHtml,
-} from "./openapi";
+} from "./openapi.js";
+import { databaseAdapter } from "./storage/db-adapter.js";
 import {
 	type FutonicStorage,
 	type FutonicStorageAdapter,
@@ -63,8 +64,7 @@ import {
 	type TransferRoute,
 	shimSignedUrls,
 	withUploadSizeCeiling,
-} from "./storage";
-import { databaseAdapter } from "./storage/db-adapter";
+} from "./storage/index.js";
 
 /** A minimal structured logger. `console` satisfies this shape. */
 export type Logger = {

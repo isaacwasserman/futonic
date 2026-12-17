@@ -1,4 +1,4 @@
-import type { ExtensionRoute } from "./extension";
+import type { ExtensionRoute } from "./extension.js";
 
 /** The host's identity contract: who the user is. Futonic never decides access. */
 

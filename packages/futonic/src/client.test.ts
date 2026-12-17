@@ -1,8 +1,8 @@
 import { expect, test } from "bun:test";
 import { type } from "arktype";
 import { createClient } from "better-call/client";
-import { createFutonicServiceConstructor, defineService } from "./service";
-import { createSqliteConnection } from "./test-helpers";
+import { createFutonicServiceConstructor, defineService } from "./service.js";
+import { createSqliteConnection } from "./test-helpers.js";
 
 function buildService() {
 	const make = createFutonicServiceConstructor(

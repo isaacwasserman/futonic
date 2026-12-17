@@ -1,11 +1,11 @@
 import { expect, test } from "bun:test";
 import { type } from "arktype";
 import type { APIError } from "better-call";
-import { session } from "../adapters";
-import type { Identity } from "../identity";
-import { createFutonicServiceConstructor, defineService } from "../service";
-import { createSqliteConnection } from "../test-helpers";
-import { oauthServer } from "./index";
+import { session } from "../adapters/index.js";
+import type { Identity } from "../identity.js";
+import { createFutonicServiceConstructor, defineService } from "../service.js";
+import { createSqliteConnection } from "../test-helpers.js";
+import { oauthServer } from "./index.js";
 
 const ORIGIN = "http://app.test";
 const BASE = `${ORIGIN}/api/svc`;

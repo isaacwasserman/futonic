@@ -13,8 +13,8 @@ import { Database } from "bun:sqlite";
 import * as mysqlCore from "drizzle-orm/mysql-core";
 import * as pgCore from "drizzle-orm/pg-core";
 import * as sqliteCore from "drizzle-orm/sqlite-core";
-import type { DrizzleBuilders, DrizzleDialect } from "./drizzle";
-import type { DatabaseConnection } from "./kysely";
+import type { DrizzleBuilders, DrizzleDialect } from "./drizzle.js";
+import type { DatabaseConnection } from "./kysely.js";
 
 /**
  * The drizzle dialect module a host would inject, keyed by dialect. Overloaded

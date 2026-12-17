@@ -1,5 +1,5 @@
 import { expect, test } from "bun:test";
-import { failure, success, unknownFailure } from "./result";
+import { failure, success, unknownFailure } from "./result.js";
 
 test("success wraps data with a null error", () => {
 	expect(success({ id: "a" })).toEqual({ data: { id: "a" }, error: null });

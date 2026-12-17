@@ -2,14 +2,14 @@ import { type } from "arktype";
 import { createClient } from "better-call/client";
 import Database from "better-sqlite3";
 import * as sqliteCore from "drizzle-orm/sqlite-core";
-import { betterAuth } from "./adapters";
-import type { DrizzleBuilders, DrizzleDialect } from "./drizzle";
-import { oauthServer } from "./oauth";
+import { betterAuth } from "./adapters/index.js";
+import type { DrizzleBuilders, DrizzleDialect } from "./drizzle.js";
+import { oauthServer } from "./oauth/index.js";
 import {
 	createFutonicServiceConstructor,
 	defineService,
 	generateServiceDrizzleSchema,
-} from "./service";
+} from "./service.js";
 
 /* IN SERVICE CODEBASE */
 

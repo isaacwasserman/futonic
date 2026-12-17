@@ -5,9 +5,9 @@ import {
 	createFutonicServiceConstructor,
 	defineService,
 	generateServiceDrizzleSchema,
-} from "./service";
-import { DEFAULT_MAX_UPLOAD_BYTES } from "./storage";
-import { createSqliteConnection, drizzleFor } from "./test-helpers";
+} from "./service.js";
+import { DEFAULT_MAX_UPLOAD_BYTES } from "./storage/index.js";
+import { createSqliteConnection, drizzleFor } from "./test-helpers.js";
 
 const dbSchema = {
 	tables: {
