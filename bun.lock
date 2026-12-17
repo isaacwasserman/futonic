@@ -9,7 +9,7 @@
     },
     "packages/futonic": {
       "name": "futonic",
-      "version": "0.4.0",
+      "version": "0.4.1",
       "dependencies": {
         "@better-fetch/fetch": "^1.3.1",
         "@standard-community/standard-json": "^0.3.5",

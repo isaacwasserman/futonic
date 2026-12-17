@@ -437,6 +437,14 @@ test("deny on the consent page gives access_denied", async () => {
 	expect(new URL(done.url).searchParams.get("error")).toBe("access_denied");
 });
 
+test("the consent page shows each requested scope one time", async () => {
+	const app = setup();
+	const clientId = await register(app);
+	const { consent } = await authorize(app, clientId, "alice");
+	const page = await consent.response.text();
+	expect(page.match(/<code>read<\/code>/g)).toHaveLength(1);
+});
+
 test("oauthServer needs an identity provider with refresh", () => {
 	expect(() =>
 		createFutonicServiceConstructor(definition)({
