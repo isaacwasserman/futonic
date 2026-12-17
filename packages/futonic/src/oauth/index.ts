@@ -468,8 +468,10 @@ export function oauthServer<
 							(target) => resources.get(target)?.name ?? target,
 						),
 						scopes: [
-							...(missing.missingOIDCScope ?? []),
-							...Object.values(missing.missingResourceScopes ?? {}).flat(),
+							...new Set([
+								...(missing.missingOIDCScope ?? []),
+								...Object.values(missing.missingResourceScopes ?? {}).flat(),
+							]),
 						],
 					});
 				}
