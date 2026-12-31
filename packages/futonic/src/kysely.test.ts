@@ -51,6 +51,39 @@ test("CamelCasePlugin maps camelCase queries to snake_case columns", async () =>
 	await db.destroy();
 });
 
+test("keys inside a parsed JSON column are unchanged after a read", async () => {
+	const usageDetails = {
+		input_tokens: 2,
+		nested: { cache_read: 1 },
+		list: [{ item_id: "a" }],
+	};
+	// Like node-postgres, this pool returns a jsonb column as a parsed value.
+	const pool = {
+		connect: async () => ({
+			query: async () => ({
+				command: "SELECT",
+				rowCount: 1,
+				rows: [{ id: 1, usage_details: usageDetails, tag_list: [{ a_b: 1 }] }],
+			}),
+			release() {},
+		}),
+		end: async () => {},
+	} as unknown as DatabaseConnection;
+	const db = createKysely<ServiceDBSchema>(
+		pool,
+		"pg",
+	) as unknown as Kysely<any>;
+
+	const row = await db
+		.selectFrom("events")
+		.selectAll()
+		.executeTakeFirstOrThrow();
+
+	expect(row).toEqual({ id: 1, usageDetails, tagList: [{ a_b: 1 }] });
+
+	await db.destroy();
+});
+
 test("a bare logical query hits the prefixed physical table at runtime", async () => {
 	// The Drizzle generator names physical tables `${prefix}_${name}`; the caller
 	// queries the bare logical name and the TablePrefixPlugin rewrites it to that

@@ -146,9 +146,11 @@ export function createKysely<TDBSchema extends ServiceDBSchema>(
 ): KyselyFromServiceDBSchema<TDBSchema> {
 	const dialect = createDialect(connection, provider);
 
+	// Without this option, the plugin also renames keys inside parsed JSON columns.
+	const camelCase = new CamelCasePlugin({ maintainNestedObjectKeys: true });
 	const plugins = prefix
-		? [new CamelCasePlugin(), new TablePrefixPlugin(prefix)]
-		: [new CamelCasePlugin()];
+		? [camelCase, new TablePrefixPlugin(prefix)]
+		: [camelCase];
 
 	return new Kysely({
 		dialect,
