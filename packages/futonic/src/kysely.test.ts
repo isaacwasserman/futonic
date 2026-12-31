@@ -51,6 +51,17 @@ test("CamelCasePlugin maps camelCase queries to snake_case columns", async () =>
 	await db.destroy();
 });
 
+test("keys inside a parsed JSON column are unchanged after a read", async () => {
+	const rows = [{ usage_details: { input_tokens: 2 } }];
+	const client = { query: async () => ({ rows }), release() {} };
+	const pool = { connect: async () => client } as unknown as DatabaseConnection;
+	const db = createKysely<ServiceDBSchema>(pool, "pg");
+
+	const result = await sql`select usage_details from t`.execute(db);
+
+	expect(result.rows).toEqual([{ usageDetails: { input_tokens: 2 } }]);
+});
+
 test("a bare logical query hits the prefixed physical table at runtime", async () => {
 	// The Drizzle generator names physical tables `${prefix}_${name}`; the caller
 	// queries the bare logical name and the TablePrefixPlugin rewrites it to that
